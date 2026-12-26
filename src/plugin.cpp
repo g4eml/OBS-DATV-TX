@@ -167,6 +167,24 @@ static void save_settings()
 /* Up to 0.1.3 this plugin was called pluto-datv */
 #define OLD_MODULE "pluto-datv"
 
+/* Up to 0.4.1 modulation and FEC were one setting, the DVB-S2 MODCOD number */
+static void split_modcod(obs_data_t *s)
+{
+	if (!obs_data_has_user_value(s, S_OLD_MODCOD))
+		return;
+	const int old = (int)obs_data_get_int(s, S_OLD_MODCOD);
+	const dvbs2::ModCod *m = dvbs2::find_modcod(old);
+	if (!m && old >= 18 && old <= 28) { /* 16APSK 2/3 to 9/10, 32APSK 3/4 to 9/10 */
+		m = dvbs2::closest_modcod("8PSK", old < 24 ? old - 13 : old - 18);
+		plog(LOG_WARNING, "16APSK and 32APSK are no longer offered. Changed to %s %s", m->modulation, m->fec);
+	}
+	if (m && !obs_data_has_user_value(s, S_MODULATION) && !obs_data_has_user_value(s, S_FEC)) {
+		obs_data_set_string(s, S_MODULATION, m->modulation);
+		obs_data_set_string(s, S_FEC, m->fec);
+	}
+	obs_data_erase(s, S_OLD_MODCOD);
+}
+
 static obs_data_t *load_settings()
 {
 	char *path = obs_module_config_path("settings.json");
@@ -183,7 +201,10 @@ static obs_data_t *load_settings()
 		}
 	}
 	bfree(path);
-	return s ? s : obs_data_create();
+	if (!s)
+		s = obs_data_create();
+	split_modcod(s);
+	return s;
 }
 
 static std::string status_text()
@@ -279,6 +300,30 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	return true;
 }
 
+static void fill_fec(obs_property_t *list, const std::string &modulation)
+{
+	obs_property_list_clear(list);
+	for (auto &m : dvbs2::modcods())
+		if (modulation == m.modulation)
+			obs_property_list_add_string(list, m.fec, m.fec);
+}
+
+/* 8PSK has fewer code rates than QPSK */
+static bool on_modulation(obs_properties_t *p, obs_property_t *o, obs_data_t *s)
+{
+	const std::string modulation = obs_data_get_string(s, S_MODULATION), fec = obs_data_get_string(s, S_FEC);
+	fill_fec(obs_properties_get(p, S_FEC), modulation);
+	if (!dvbs2::find_modcod(modulation, fec)) {
+		int rate = 0;
+		for (auto &m : dvbs2::modcods())
+			if (fec == m.fec)
+				rate = m.rate;
+		if (const dvbs2::ModCod *m = dvbs2::closest_modcod(modulation, rate))
+			obs_data_set_string(s, S_FEC, m->fec);
+	}
+	return on_change(p, o, s);
+}
+
 static const char *toggle_label()
 {
 	return output && output_running(output) ? "STOP TRANSMITTING" : "Start transmitting";
@@ -367,9 +412,12 @@ static obs_properties_t *control_properties(void *)
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
 	obs_property_set_modified_callback(o, on_change);
-	o = obs_properties_add_list(p, S_MODCOD, "Modulation and FEC", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	for (auto &m : dvbs2::modcods())
-		obs_property_list_add_int(o, m.name, m.modcod);
+	o = obs_properties_add_list(p, S_MODULATION, "Modulation", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(o, "QPSK", "QPSK");
+	obs_property_list_add_string(o, "8PSK", "8PSK");
+	obs_property_set_modified_callback(o, on_modulation);
+	o = obs_properties_add_list(p, S_FEC, "FEC", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	fill_fec(o, "QPSK");
 	obs_property_set_modified_callback(o, on_change);
 	o = obs_properties_add_list(p, S_ROLLOFF, "Roll-off", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(o, "0.20", 20);
@@ -417,7 +465,7 @@ static obs_properties_t *control_properties(void *)
 
 	if (active)
 		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, S_UDPPCT,
-				      S_FILE, S_MAXTIME, S_SR, S_MODCOD, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
+				      S_FILE, S_MAXTIME, S_SR, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);
 	return p;

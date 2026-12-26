@@ -3,7 +3,7 @@
 Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
 sound, in DVB-S2 to an ADALM-Pluto. The defaults are 333 kS/s, QPSK 2/3, roll-off 0.20.
 
-**Status: 0.4.1, early version.** It has been used with a real Pluto on Windows.
+**Status: 0.5.0, early version.** It has been used with a real Pluto on Windows.
 Try your own set-up into a dummy load or attenuator first. See "What has been
 tested".
 
@@ -75,6 +75,12 @@ settings, without opening the window. It is red while on the air and amber while
 connecting or stopping. If a start fails, the window opens and shows the reason.
 There is no confirmation, so one click transmits.
 
+**Modulation** is QPSK or 8PSK, and **FEC** is the share of the bits that carries
+data: 1/4 to 9/10 with QPSK, 3/5 to 9/10 with 8PSK. 8PSK and higher FEC values
+leave more room for video but need a stronger signal. If you change the
+modulation and it does not have the chosen FEC, the nearest lower one is
+selected, or 3/5 if there is none. 9/10 needs normal frames.
+
 **Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
 more bits for the same quality, but more receivers and encoders support it. For
 H.264 at 333 kS/s, try a smaller picture such as 960x540 or 640x360.
@@ -118,7 +124,9 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - On the air by a user: Windows, OBS 33.0.2, a real Pluto and libiio 0.x on
   437 MHz into a Ryde receiver, at 333, 500 and 1000 kS/s without dropouts.
   H.264 was also confirmed on the air.
-- All 28 DVB-S2 modes with normal frames, and 16 modes with short frames,
+- The separate modulation and FEC settings of 0.5.0: reported working with a real
+  Pluto. The modes and symbol rates used were not recorded.
+- All 17 QPSK and 8PSK modes with normal frames, and 14 modes with short frames,
   decoded without errors by an independent receiver (leandvb). Short-frame 2/5
   could not be checked that way because leandvb has an error in that table.
   Its table here matches a third implementation.

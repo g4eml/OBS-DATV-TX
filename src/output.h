@@ -4,7 +4,7 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "0.4.1"
+#define VERSION "0.5.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
@@ -21,7 +21,9 @@
 #define S_PTT "gpo0_ptt"
 #define S_MAXTIME "max_minutes"
 #define S_SR "symbol_rate_ks"
-#define S_MODCOD "modcod"
+#define S_MODULATION "modulation" /* QPSK, 8PSK */
+#define S_FEC "fec"               /* 1/4 ... 9/10 */
+#define S_OLD_MODCOD "modcod"     /* up to 0.4.1: both in one number */
 #define S_FRAME "short_frames"
 #define S_PILOTS "pilots"
 #define S_ROLLOFF "rolloff"
