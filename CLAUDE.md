@@ -13,7 +13,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
 
     ./setup-dev.sh            # once: packages, and ./deps (about 1 GB)
     ./test/run.sh             # real OBS -> emulated Pluto -> independent receiver
-    ./test/run.sh '{"modcod":13,"pilots":true}'            # with other settings
+    ./test/run.sh '{"modulation":"8PSK","fec":"2/3","pilots":true}'  # with other settings
     ./test/run.sh '{"symbol_rate_ks":1000}' 1000000 4      # rate, samples/symbol
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 

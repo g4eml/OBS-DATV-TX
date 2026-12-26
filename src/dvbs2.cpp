@@ -18,34 +18,23 @@ const std::vector<ModCod> &modcods()
 {
 	using C = Constellation;
 	static const std::vector<ModCod> list = {
-		{1, "QPSK 1/4", C::QPSK, 0, 0, 0},
-		{2, "QPSK 1/3", C::QPSK, 1, 0, 0},
-		{3, "QPSK 2/5", C::QPSK, 2, 0, 0},
-		{4, "QPSK 1/2", C::QPSK, 3, 0, 0},
-		{5, "QPSK 3/5", C::QPSK, 4, 0, 0},
-		{6, "QPSK 2/3", C::QPSK, 5, 0, 0},
-		{7, "QPSK 3/4", C::QPSK, 6, 0, 0},
-		{8, "QPSK 4/5", C::QPSK, 7, 0, 0},
-		{9, "QPSK 5/6", C::QPSK, 8, 0, 0},
-		{10, "QPSK 8/9", C::QPSK, 9, 0, 0},
-		{11, "QPSK 9/10", C::QPSK, 10, 0, 0},
-		{12, "8PSK 3/5", C::PSK8, 4, 0, 0},
-		{13, "8PSK 2/3", C::PSK8, 5, 0, 0},
-		{14, "8PSK 3/4", C::PSK8, 6, 0, 0},
-		{15, "8PSK 5/6", C::PSK8, 8, 0, 0},
-		{16, "8PSK 8/9", C::PSK8, 9, 0, 0},
-		{17, "8PSK 9/10", C::PSK8, 10, 0, 0},
-		{18, "16APSK 2/3", C::APSK16, 5, 3.15f, 0},
-		{19, "16APSK 3/4", C::APSK16, 6, 2.85f, 0},
-		{20, "16APSK 4/5", C::APSK16, 7, 2.75f, 0},
-		{21, "16APSK 5/6", C::APSK16, 8, 2.70f, 0},
-		{22, "16APSK 8/9", C::APSK16, 9, 2.60f, 0},
-		{23, "16APSK 9/10", C::APSK16, 10, 2.57f, 0},
-		{24, "32APSK 3/4", C::APSK32, 6, 2.84f, 5.27f},
-		{25, "32APSK 4/5", C::APSK32, 7, 2.72f, 4.87f},
-		{26, "32APSK 5/6", C::APSK32, 8, 2.64f, 4.64f},
-		{27, "32APSK 8/9", C::APSK32, 9, 2.54f, 4.33f},
-		{28, "32APSK 9/10", C::APSK32, 10, 2.53f, 4.30f},
+		{1, "QPSK", "1/4", C::QPSK, 0},
+		{2, "QPSK", "1/3", C::QPSK, 1},
+		{3, "QPSK", "2/5", C::QPSK, 2},
+		{4, "QPSK", "1/2", C::QPSK, 3},
+		{5, "QPSK", "3/5", C::QPSK, 4},
+		{6, "QPSK", "2/3", C::QPSK, 5},
+		{7, "QPSK", "3/4", C::QPSK, 6},
+		{8, "QPSK", "4/5", C::QPSK, 7},
+		{9, "QPSK", "5/6", C::QPSK, 8},
+		{10, "QPSK", "8/9", C::QPSK, 9},
+		{11, "QPSK", "9/10", C::QPSK, 10},
+		{12, "8PSK", "3/5", C::PSK8, 4},
+		{13, "8PSK", "2/3", C::PSK8, 5},
+		{14, "8PSK", "3/4", C::PSK8, 6},
+		{15, "8PSK", "5/6", C::PSK8, 8},
+		{16, "8PSK", "8/9", C::PSK8, 9},
+		{17, "8PSK", "9/10", C::PSK8, 10},
 	};
 	return list;
 }
@@ -56,6 +45,23 @@ const ModCod *find_modcod(int modcod)
 		if (m.modcod == modcod)
 			return &m;
 	return nullptr;
+}
+
+const ModCod *find_modcod(const std::string &modulation, const std::string &fec)
+{
+	for (auto &m : modcods())
+		if (modulation == m.modulation && fec == m.fec)
+			return &m;
+	return nullptr;
+}
+
+const ModCod *closest_modcod(const std::string &modulation, int rate)
+{
+	const ModCod *best = nullptr;
+	for (auto &m : modcods())
+		if (modulation == m.modulation && (!best || m.rate <= rate))
+			best = &m;
+	return best;
 }
 
 /* ---- FEC parameters --------------------------------------------------- */
@@ -189,30 +195,6 @@ static std::vector<cf> make_points(const ModCod &m)
 		for (double a : {1, 0, 4, 5, 2, 7, 3, 6})
 			p.push_back(pol(1, a / 8));
 		break;
-	case Constellation::APSK16: {
-		double r1 = std::sqrt(4 / (1 + 3.0 * m.gamma1 * m.gamma1)), r2 = m.gamma1 * r1;
-		for (double a : {1.5, 10.5, 4.5, 7.5, 0.5, 11.5, 5.5, 6.5, 2.5, 9.5, 3.5, 8.5})
-			p.push_back(pol(r2, a / 12));
-		for (double a : {0.5, 3.5, 1.5, 2.5})
-			p.push_back(pol(r1, a / 4));
-		break;
-	}
-	case Constellation::APSK32: {
-		double r1 = std::sqrt(8 / (1 + 3.0 * m.gamma1 * m.gamma1 + 4.0 * m.gamma2 * m.gamma2));
-		double r2 = m.gamma1 * r1, r3 = m.gamma2 * r1;
-		for (double a : {1.5, 2.5, 10.5, 9.5, 4.5, 3.5, 7.5, 8.5})
-			p.push_back(pol(r2, a / 12));
-		for (double a : {1, 3, 14, 12, 6, 4, 9, 11})
-			p.push_back(pol(r3, a / 16));
-		const double mid[4] = {0.5, 11.5, 5.5, 6.5}, in[4] = {0.5, 3.5, 1.5, 2.5};
-		for (int i = 0; i < 4; i++) {
-			p.push_back(pol(r2, mid[i] / 12));
-			p.push_back(pol(r1, in[i] / 4));
-		}
-		for (double a : {0, 2, 15, 13, 7, 5, 8, 10})
-			p.push_back(pol(r3, a / 16));
-		break;
-	}
 	}
 	return p;
 }

@@ -39,7 +39,7 @@ static void phase_changed(bool failed = false)
 		output_phase_changed(failed);
 }
 
-static const float IQ_RMS = 0.35f; /* leaves room for the 32APSK peaks */
+static const float IQ_RMS = 0.35f; /* leaves room for the peaks of the shaped signal */
 
 void output_defaults(obs_data_t *s)
 {
@@ -55,7 +55,8 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, S_PTT, false);
 	obs_data_set_default_int(s, S_MAXTIME, 0);
 	obs_data_set_default_int(s, S_SR, 333);
-	obs_data_set_default_int(s, S_MODCOD, 6);
+	obs_data_set_default_string(s, S_MODULATION, "QPSK");
+	obs_data_set_default_string(s, S_FEC, "2/3");
 	obs_data_set_default_bool(s, S_FRAME, false);
 	obs_data_set_default_bool(s, S_PILOTS, false);
 	obs_data_set_default_int(s, S_ROLLOFF, 20);
@@ -78,7 +79,8 @@ void output_defaults(obs_data_t *s)
 static dvbs2::Config modulation(obs_data_t *s)
 {
 	dvbs2::Config c;
-	c.modcod = (int)obs_data_get_int(s, S_MODCOD);
+	const dvbs2::ModCod *m = dvbs2::find_modcod(obs_data_get_string(s, S_MODULATION), obs_data_get_string(s, S_FEC));
+	c.modcod = m ? m->modcod : 0; /* 0 is not valid(), so it is never sent */
 	c.short_frames = obs_data_get_bool(s, S_FRAME);
 	c.pilots = obs_data_get_bool(s, S_PILOTS);
 	c.rolloff_pct = (int)obs_data_get_int(s, S_ROLLOFF);
@@ -278,7 +280,7 @@ bool DatvOutput::start()
 	else if (mode == "pluto" && !freq.error.empty())
 		err = freq.error;
 	else if (!rates.valid)
-		err = "This combination of modulation and frame length is not part of DVB-S2.";
+		err = "This combination of modulation, FEC and frame length is not part of DVB-S2.";
 	else if (symbol_rate < 125000 || symbol_rate > 2000000)
 		err = "The symbol rate must be between 125 and 2000 kS/s.";
 	else if (!size_ok)
@@ -638,8 +640,9 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	mc.delay_ms = delay_ms;
 	mux.reset(new TsMux(mc));
 
-	plog(LOG_INFO, "%s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
-	     dvbs2::find_modcod(mod_cfg.modcod)->name, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
+	const dvbs2::ModCod *m = dvbs2::find_modcod(mod_cfg.modcod);
+	plog(LOG_INFO, "%s %s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
+	     m->modulation, m->fec, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
 	     vcfg.width, vcfg.height, vcfg.fps, venc->codec_name(), rates.audio / 1000);
 
 	struct video_scale_info vi = {};

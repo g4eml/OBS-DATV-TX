@@ -6,22 +6,30 @@
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace dvbs2 {
 
-enum class Constellation { QPSK = 2, PSK8 = 3, APSK16 = 4, APSK32 = 5 };
+enum class Constellation { QPSK = 2, PSK8 = 3 }; /* bits per symbol */
 
 struct ModCod {
-	int modcod;       /* 1..28, as signalled in the PL header */
-	const char *name; /* "QPSK 2/3" */
+	int modcod;             /* 1..17, as signalled in the PL header */
+	const char *modulation; /* "QPSK" */
+	const char *fec;        /* "2/3" */
 	Constellation constellation;
 	int rate; /* index: 0=1/4 1=1/3 2=2/5 3=1/2 4=3/5 5=2/3 6=3/4 7=4/5 8=5/6 9=8/9 10=9/10 */
-	float gamma1, gamma2;
 };
 
+/* QPSK and 8PSK, code rates ascending. The standard's 16APSK and 32APSK modes
+ * are left out on purpose: they are not practical for amateur television. */
 const std::vector<ModCod> &modcods();
+/* These return null if there is no such mode */
 const ModCod *find_modcod(int modcod);
+const ModCod *find_modcod(const std::string &modulation, const std::string &fec);
+/* The highest code rate of this modulation that is not above the given rate
+ * index, or its lowest one */
+const ModCod *closest_modcod(const std::string &modulation, int rate);
 
 struct Config {
 	int modcod = 6; /* QPSK 2/3 */

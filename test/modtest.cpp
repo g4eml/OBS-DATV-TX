@@ -47,8 +47,8 @@ int main(int c, char **v)
 		ns += iq.size() / 2;
 		fwrite(iq.data(), 2, iq.size(), out);
 	}
-	fprintf(stderr, "%s: %.1f kbit/s @333k, rms %.3f peak-component %.3f clipped %llu\n",
-		dvbs2::find_modcod(cfg.modcod)->name, cfg.ts_bitrate(333000) / 1e3, sqrt(pw / ns) / 32767, pk / 32767,
+	fprintf(stderr, "%s %s: %.1f kbit/s @333k, rms %.3f peak-component %.3f clipped %llu\n",
+		dvbs2::find_modcod(cfg.modcod)->modulation, dvbs2::find_modcod(cfg.modcod)->fec, cfg.ts_bitrate(333000) / 1e3, sqrt(pw / ns) / 32767, pk / 32767,
 		(unsigned long long)ip.clipped());
 	fclose(out);
 }
