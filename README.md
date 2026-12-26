@@ -38,12 +38,34 @@ PC, because OBS includes the x264 software encoder.
 
 ## Install on Linux
 
-    sudo apt install cmake g++ pkg-config libobs-dev libavcodec-dev libavutil-dev libsimde-dev libiio0
+There is no ready-made Linux version, because a plugin has to match the OBS and
+FFmpeg versions of the system it runs on. Build it on the computer that will use
+it. **On Linux it has only been tested in OBS 30 on Ubuntu 24.04 with an emulated
+Pluto**, so start with a dummy load.
+
+For Ubuntu and Debian, with OBS installed by `apt`:
+
+    sudo apt install git cmake g++ pkg-config libobs-dev libavcodec-dev libavutil-dev libsimde-dev libiio0 libiio-utils
+    git clone https://github.com/g4eml/OBS-DATV-TX
+    cd OBS-DATV-TX
     cmake -B build && cmake --build build
     mkdir -p ~/.config/obs-studio/plugins/datv-tx/bin/64bit
     cp build/datv-tx.so ~/.config/obs-studio/plugins/datv-tx/bin/64bit/
 
-x265 is used by default on Linux.
+Restart OBS and open **Tools > DATV Tx**.
+
+- Other distributions need the same packages under their own names.
+- Build it again after an update to a new major version of OBS or FFmpeg.
+- OBS from Flatpak or Snap is separated from the rest of the system. The plugin
+  has not been tried there.
+- If the Pluto is not found over USB, unplug it and plug it in again after
+  installing `libiio-utils`: the rule that gives normal users access needs it. Or
+  use the network: set the Pluto address to `ip:192.168.2.1`.
+- x265, a software encoder, is used by default. If the PC is too slow for it, set
+  Encoder effort to "Fast", choose a smaller picture, or use H.264.
+
+If you report a problem, please give your distribution, the OBS version and how
+OBS was installed, and the lines with `datv-tx` from the OBS log.
 
 ## Use
 
