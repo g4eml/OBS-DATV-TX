@@ -4,10 +4,6 @@ Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
 sound, in DVB-S2 or DVB-S to an ADALM-Pluto. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
-**Status: 0.7.0, early version.** It has been used with a real Pluto on Windows.
-Try your own set-up into a dummy load or attenuator first. See "What has been
-tested".
-
 You need an amateur licence that covers the frequency you use.
 
 ## Install on Windows (OBS 33.x, 64-bit)
@@ -20,15 +16,6 @@ You need an amateur licence that covers the frequency you use.
 3. Install the Pluto USB driver from Analog Devices.
 4. Install **libiio** for Windows from the releases page of
    github.com/analogdevicesinc/libiio. Either 0.26 / 0.25 or 1.0 works.
-   The plugin tries 0.x (`libiio.dll`) first, then 1.x (`libiio1.dll`).
-   Installing 1.0 replaces the 0.x `libiio.dll` with a compatibility file. In
-   the Windows build of 1.0 that file does not expose the 0.x functions, so
-   other programs written for 0.x may stop working. This plugin uses
-   `libiio1.dll` directly in that case.
-   To give the plugin its own copy, put `libiio.dll` (or
-   `libiio1.dll`) and the DLLs that come with it into `C:\ProgramData\obs-studio\plugins\datv-tx\data\libiio\`. The
-   plugin looks there first. The OBS log shows which copy and version it used.
-   libiio is not needed for the F5OEO firmware mode.
 
 **H.265** on Windows needs a graphics chip that can encode it: NVIDIA (NVENC), AMD
 (AMF), or Intel and others through Windows Media Foundation. **H.264** works on any
@@ -72,13 +59,13 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
 1. Enter your callsign. It is sent as the service name. **Provider name** is the
    second text that receivers show, "Amateur TV" unless you change it.
 2. Choose where to send:
-   - **Pluto, standard firmware**: the plugin does the modulation itself.
+   - **Pluto, standard firmware**: the plugin does the modulation itself. All settings are controlled from the OBS Plugin.
    - **Pluto, F5OEO DATV firmware**: the plugin sends a transport stream to UDP
-     port 8282 and the Pluto modulates it. Set frequency, power, standard,
+     port 8282 and the Pluto modulates it. You will need to set frequency, power, standard,
      modulation and PTT on the Pluto's web page, and the same standard and
-     modulation in the plugin.
+     modulation in the plugin. This is not as convenient as using the standard firmware.
    - **Test: transport stream file**: no radio. Play the result in VLC.
-3. Choose a channel, or "Other frequency". This is always the frequency **on the
+3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
    air**.
    If you use an up-converter, choose where its LO is and enter the LO frequency.
    The Pluto is then tuned to the difference: with the LO below, on-air minus LO;
