@@ -168,6 +168,7 @@ public:
 	void stop()
 	{
 		{
+			std::lock_guard<std::mutex> m(media_lock);
 			std::lock_guard<std::mutex> g(wait_lock);
 			stopping = true;
 		}
@@ -213,6 +214,7 @@ private:
 	std::thread tx_thread;
 	std::atomic<bool> stopping{false}, accepting{false}, running{false}, on_air{false};
 	std::mutex wait_lock, state_lock;
+	std::mutex media_lock; /* after stop() we never attach to the OBS video */
 	std::condition_variable wait_cv;
 	std::string state;
 	Clock::time_point started{};
@@ -691,11 +693,20 @@ bool DatvOutput::transmit(std::string &err, int &code)
 		return true;
 	accepting = true;
 	std::thread enc([this] { encode_loop(); });
-	bool ok = true;
-	if (!obs_output_begin_data_capture(output, OBS_OUTPUT_AV)) {
+	bool ok = true, attached = false;
+	{
+		std::lock_guard<std::mutex> g(media_lock);
+		if (!stopping) {
+			/* OBS replaces these when a profile or its video settings
+			 * change, and only tells its own outputs. The ones from
+			 * our creation may be gone by now. */
+			obs_output_set_media(output, obs_get_video(), obs_get_audio());
+			attached = ok = obs_output_begin_data_capture(output, OBS_OUTPUT_AV);
+		}
+	}
+	if (!ok) {
 		err = "OBS refused to start the output.";
-		ok = false;
-	} else {
+	} else if (attached) {
 		ok = (mode == "pluto" || mode == "iqfile") ? run_modulator(err) : run_ts(err);
 	}
 	{

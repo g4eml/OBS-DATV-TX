@@ -17,6 +17,8 @@ cat > "$C/basic/scenes/T.json" <<J
 "sources":[{"id":"ffmpeg_source","name":"M","settings":{"local_file":"$D/media.mp4","looping":true,"hw_decode":false},"mixers":255},
 {"id":"scene","name":"S","settings":{"id_counter":1,"items":[{"name":"M","id":1,"visible":true,"pos":{"x":0,"y":0},"scale":{"x":1,"y":1},"align":5}]}}]}
 J
+# The profile keeps the settings of the previous run, and those would win
+rm -f "$C/basic/profiles/T/datv-tx.json" "$C/basic/profiles/T/datv-tx.json.bak"
 python3 - "$EXTRA" > "$C/plugin_config/datv-tx/settings.json" <<'P'
 import json, sys
 s = {"callsign": "TEST", "mode": "pluto", "uri": "ip:127.0.0.1", "effort": 0}

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 #include "output.h"
 #include <obs-frontend-api.h>
@@ -31,25 +32,67 @@ MODULE_EXPORT const char *obs_module_description(void)
 
 #define CONTROL_ID "datv_tx_control"
 
+/* One hidden source per profile in use: its settings, and the file they belong
+ * to. A window that is still open for the previous profile keeps writing to its
+ * own file and never to that of the new profile. */
+struct Control {
+	obs_source_t *source;
+	std::string file; /* empty if OBS gives no profile folder */
+};
+
+/* Protects control, Control::file and the profile names. Never hold it while
+ * calling something that can open or close a window. */
+static std::mutex control_lock;
 static obs_source_t *control = nullptr;
+static std::string profile_file, previous_file, profile_name; /* the profile chosen in OBS */
 static obs_output_t *output = nullptr;
 static obs_hotkey_pair_id hotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
 
 /* ---- start / stop ----------------------------------------------------- */
 
+/* A new reference to the current control, or null */
+static obs_source_t *get_control()
+{
+	std::lock_guard<std::mutex> g(control_lock);
+	return control ? obs_source_get_ref(control) : nullptr;
+}
+
 static void refresh_window()
 {
-	if (control)
-		obs_source_update_properties(control);
+	if (obs_source_t *c = get_control()) {
+		obs_source_update_properties(c);
+		obs_source_release(c);
+	}
 }
+
+static void open_window()
+{
+	if (obs_source_t *c = get_control()) {
+		obs_frontend_open_source_properties(c);
+		obs_source_release(c);
+	}
+}
+
+static obs_source_t *use_profile();
+static void retire(obs_source_t *old);
 
 static bool tx_start()
 {
-	if (!output || !control || output_running(output))
-		return true;
-	obs_data_t *s = obs_source_get_settings(control);
-	obs_output_update(output, s);
-	obs_data_release(s);
+	obs_source_t *old;
+	{
+		std::lock_guard<std::mutex> g(control_lock);
+		if (!output || !control || output_running(output))
+			return true;
+		old = use_profile();
+		obs_data_t *s = obs_source_get_settings(control), *o = obs_output_get_settings(output);
+		/* An update only adds values. Without clearing, a value from another
+		 * profile would stay where this one has the default. */
+		obs_data_clear(o);
+		obs_output_update(output, s);
+		obs_data_release(o);
+		obs_data_release(s);
+	}
+	retire(old);
 	return obs_output_start(output);
 }
 
@@ -80,8 +123,8 @@ static void start_failed()
 {
 	/* The window shows the reason; without it the click would seem ignored */
 	from_button = false;
-	if (control && !closing)
-		obs_frontend_open_source_properties(control);
+	if (!closing)
+		open_window();
 }
 
 static void on_button()
@@ -98,6 +141,8 @@ static void on_button()
 	update_button();
 }
 
+static void follow_profile();
+
 static void on_phase(bool failed)
 {
 	if (closing)
@@ -107,6 +152,7 @@ static void on_phase(bool failed)
 		[](void *p) {
 			if (closing)
 				return;
+			follow_profile();
 			update_button();
 			if (p && from_button)
 				start_failed();
@@ -135,12 +181,39 @@ static void on_output_signal(void *, calldata_t *)
 	refresh_window();
 }
 
-/* ---- settings file ---------------------------------------------------- */
+/* ---- settings files --------------------------------------------------- */
 
+/* Each OBS profile has its own settings, in this file in the profile's folder.
+ * OBS copies it when a profile is duplicated or renamed. The module's own
+ * settings.json has the hotkeys, and the last used settings for a profile that
+ * has none yet. */
+#define PROFILE_FILE "datv-tx.json"
+
+/* Call with control_lock held */
+static void save_profile(Control *c)
+{
+	if (c->file.empty())
+		return;
+	obs_data_t *s = obs_source_get_settings(c->source), *file = obs_data_create();
+	obs_data_apply(file, s);
+	obs_data_save_json_safe(file, c->file.c_str(), "tmp", "bak");
+	obs_data_release(file);
+	obs_data_release(s);
+}
+
+/* Call without control_lock: OBS runs hotkeys with its hotkey lock held, and
+ * they take control_lock, so the hotkeys must be read first. */
 static void save_settings()
 {
-	if (!control)
+	obs_data_array_t *a = nullptr, *b = nullptr;
+	obs_hotkey_pair_save(hotkeys, &a, &b);
+	std::lock_guard<std::mutex> g(control_lock);
+	if (!control) {
+		obs_data_array_release(a);
+		obs_data_array_release(b);
 		return;
+	}
+	save_profile((Control *)obs_obj_get_data(control));
 	char *dir = obs_module_config_path("");
 	char *path = obs_module_config_path("settings.json");
 	if (dir && path) {
@@ -148,18 +221,16 @@ static void save_settings()
 		obs_data_t *s = obs_source_get_settings(control);
 		obs_data_t *file = obs_data_create();
 		obs_data_apply(file, s);
-		obs_data_array_t *a = nullptr, *b = nullptr;
-		obs_hotkey_pair_save(hotkeys, &a, &b);
 		if (a)
 			obs_data_set_array(file, "hotkey_start", a);
 		if (b)
 			obs_data_set_array(file, "hotkey_stop", b);
-		obs_data_array_release(a);
-		obs_data_array_release(b);
 		obs_data_save_json_safe(file, path, "tmp", "bak");
 		obs_data_release(file);
 		obs_data_release(s);
 	}
+	obs_data_array_release(a);
+	obs_data_array_release(b);
 	bfree(dir);
 	bfree(path);
 }
@@ -246,9 +317,95 @@ static obs_data_t *load_settings()
 	return s;
 }
 
+/* ---- OBS profiles ------------------------------------------------------ */
+
+/* Ask OBS which profile is chosen. UI thread only */
+static void read_profile()
+{
+	char *dir = obs_frontend_get_current_profile_path(), *name = obs_frontend_get_current_profile();
+	std::lock_guard<std::mutex> g(control_lock);
+	previous_file = profile_file;
+	profile_file = dir && *dir ? std::string(dir) + "/" PROFILE_FILE : "";
+	profile_name = name ? name : "";
+	bfree(dir);
+	bfree(name);
+}
+
+/* Makes the settings of the chosen profile current. A profile without settings
+ * gets a copy of "fallback". Returns the previous control, for retire().
+ * Call with control_lock held and only while off the air. */
+static obs_source_t *load_profile(obs_data_t *fallback)
+{
+	obs_data_t *s = profile_file.empty() ? nullptr : obs_data_create_from_json_file_safe(profile_file.c_str(), "bak");
+	const bool own = s != nullptr;
+	if (own) {
+		split_modcod(s);
+	} else {
+		s = obs_data_create();
+		obs_data_apply(s, fallback);
+	}
+	obs_source_t *old = control;
+	control = obs_source_create_private(CONTROL_ID, "DATV Tx", s);
+	((Control *)obs_obj_get_data(control))->file = profile_file;
+	plog(LOG_INFO, "Profile '%s': %s, %s %d kS/s, %.6f MHz, %.1f dB", profile_name.c_str(),
+	     own ? "own settings" : "no settings yet, copied the current ones", obs_data_get_string(s, S_STANDARD),
+	     (int)obs_data_get_int(s, S_SR), plan_frequency(s).air, obs_data_get_double(s, S_GAIN));
+	obs_data_release(s);
+	save_profile((Control *)obs_obj_get_data(control));
+	return old;
+}
+
+/* Call with control_lock held. Does nothing if the profile is in use already */
+static obs_source_t *use_profile()
+{
+	if (!control || ((Control *)obs_obj_get_data(control))->file == profile_file)
+		return nullptr;
+	obs_data_t *s = obs_source_get_settings(control);
+	obs_source_t *old = load_profile(s);
+	obs_data_release(s);
+	return old;
+}
+
+/* Closes a window that still shows the previous profile */
+static void retire(obs_source_t *old)
+{
+	if (!old)
+		return;
+	obs_source_remove(old);
+	obs_source_release(old);
+}
+
+/* While transmitting, the settings on the air stay. This is called again when
+ * the transmission has ended, and tx_start() makes sure of it. */
+static void follow_profile()
+{
+	obs_source_t *old = nullptr;
+	{
+		std::lock_guard<std::mutex> g(control_lock);
+		if (output && !output_running(output))
+			old = use_profile();
+	}
+	if (old)
+		save_settings();
+	retire(old);
+}
+
+static bool is_current(void *data)
+{
+	std::lock_guard<std::mutex> g(control_lock);
+	return control && obs_obj_get_data(control) == data;
+}
+
 static std::string status_text()
 {
 	std::string s = output ? output_status(output) : "";
+	{
+		std::lock_guard<std::mutex> g(control_lock);
+		if (control && ((Control *)obs_obj_get_data(control))->file != profile_file)
+			s += "\nThe settings of profile \"" + profile_name + "\" will be used after this transmission.";
+		else if (!profile_name.empty())
+			s += "\nProfile: " + profile_name;
+	}
 	if (obs_get_module(OLD_MODULE))
 		s += "\nThe old version (" OLD_MODULE ") is still installed. Close OBS and delete its folder.";
 	return s;
@@ -376,7 +533,7 @@ static bool show_status(obs_properties_t *p)
 	return true;
 }
 
-static obs_properties_t *control_properties(void *)
+static obs_properties_t *control_properties(void *data)
 {
 	obs_properties_t *p = obs_properties_create();
 	obs_property_t *o;
@@ -385,14 +542,20 @@ static obs_properties_t *control_properties(void *)
 	obs_properties_add_text(p, "status", status_text().c_str(), OBS_TEXT_INFO);
 	obs_properties_add_button2(
 		p, "toggle", toggle_label(),
-		[](obs_properties_t *props, obs_property_t *, void *) {
-			if (output_running(output))
+		[](obs_properties_t *props, obs_property_t *, void *d) {
+			if (output_running(output)) {
 				tx_stop();
-			else
+			} else if (!is_current(d)) {
+				/* What it shows is not what would be transmitted */
+				obs_property_set_description(obs_properties_get(props, "status"),
+							     "This window belongs to another profile. Close it and open it again.");
+				return true;
+			} else {
 				tx_start();
+			}
 			return show_status(props);
 		},
-		nullptr);
+		data);
 	obs_properties_add_button2(
 		p, "refresh", "Refresh status",
 		[](obs_properties_t *props, obs_property_t *, void *) { return show_status(props); }, nullptr);
@@ -520,13 +683,20 @@ static void register_control()
 	i.type = OBS_SOURCE_TYPE_INPUT;
 	i.output_flags = OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_DO_NOT_DUPLICATE;
 	i.get_name = [](void *) { return "DATV Tx"; };
-	i.create = [](obs_data_t *, obs_source_t *s) -> void * { return s; };
-	i.destroy = [](void *) {};
+	i.create = [](obs_data_t *, obs_source_t *s) -> void * { return new Control{s, {}}; };
+	i.destroy = [](void *d) { delete (Control *)d; };
 	i.get_defaults = output_defaults;
 	i.get_properties = control_properties;
-	i.update = [](void *, obs_data_t *s) {
-		if (!control)
-			return;
+	i.update = [](void *d, obs_data_t *s) {
+		{
+			std::lock_guard<std::mutex> g(control_lock);
+			if (!control)
+				return;
+			if (obs_obj_get_data(control) != d) { /* a window of the previous profile */
+				save_profile((Control *)d);
+				return;
+			}
+		}
 		if (output)
 			output_set_gain(output, obs_data_get_double(s, S_GAIN));
 		save_settings();
@@ -547,12 +717,15 @@ static void shutdown()
 		obs_output_release(output);
 		output = nullptr;
 	}
-	if (control) {
-		save_settings();
-		obs_source_t *c = control;
+	obs_source_t *c;
+	save_settings();
+	{
+		std::lock_guard<std::mutex> g(control_lock);
+		c = control;
 		control = nullptr;
-		obs_source_release(c);
 	}
+	if (c)
+		obs_source_release(c);
 	if (hotkeys != OBS_INVALID_HOTKEY_PAIR_ID) {
 		obs_hotkey_pair_unregister(hotkeys);
 		hotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
@@ -566,16 +739,38 @@ static void on_frontend_event(enum obs_frontend_event e, void *)
 		controls_button_destroy();
 		shutdown();
 	}
-	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
-		if (controls_button_create(on_button)) {
-			output_phase_changed = on_phase;
-			update_button();
+	if (closing)
+		return;
+	/* OBS is about to replace its video. Once we are on air it does not. For a
+	 * new profile it only reports the change of the list beforehand. */
+	if ((e == OBS_FRONTEND_EVENT_PROFILE_CHANGING || e == OBS_FRONTEND_EVENT_PROFILE_LIST_CHANGED) && output &&
+	    output_phase(output) == Phase::Connecting) {
+		plog(LOG_WARNING, "The profile changes: start cancelled");
+		tx_stop();
+	}
+	if (e == OBS_FRONTEND_EVENT_PROFILE_CHANGED) {
+		read_profile();
+		follow_profile();
+		refresh_window();
+	}
+	if (e == OBS_FRONTEND_EVENT_PROFILE_RENAMED) {
+		/* Renamed on the air: same settings, other folder */
+		std::lock_guard<std::mutex> g(control_lock);
+		Control *c = control ? (Control *)obs_obj_get_data(control) : nullptr;
+		if (c && c->file != profile_file && c->file == previous_file) {
+			c->file = profile_file;
+			save_profile(c);
 		}
+	}
+	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+		output_phase_changed = on_phase;
+		if (controls_button_create(on_button))
+			update_button();
 		/* Used by the automated test only */
 		if (getenv("DATV_TX_AUTOSTART"))
 			tx_start();
 		if (getenv("DATV_TX_AUTOOPEN"))
-			obs_frontend_open_source_properties(control);
+			open_window();
 	}
 }
 
@@ -607,8 +802,12 @@ MODULE_EXPORT void obs_module_post_load(void)
 	obs_data_erase(s, "hotkey_start");
 	obs_data_erase(s, "hotkey_stop");
 
-	control = obs_source_create_private(CONTROL_ID, "DATV Tx", s);
-	output = obs_output_create(DATV_OUTPUT_ID, "DATV Tx", s, nullptr);
+	read_profile();
+	{
+		std::lock_guard<std::mutex> g(control_lock);
+		load_profile(s);
+	}
+	output = obs_output_create(DATV_OUTPUT_ID, "DATV Tx", nullptr, nullptr); /* tx_start() gives it the settings */
 	obs_data_release(s);
 	if (output) {
 		signal_handler_t *sh = obs_output_get_signal_handler(output);
@@ -616,7 +815,7 @@ MODULE_EXPORT void obs_module_post_load(void)
 		signal_handler_connect(sh, "stop", on_output_signal, nullptr);
 	}
 	obs_frontend_add_tools_menu_item(
-		"DATV Tx", [](void *) { obs_frontend_open_source_properties(control); }, nullptr);
+		"DATV Tx", [](void *) { open_window(); }, nullptr);
 	if (obs_get_module(OLD_MODULE))
 		plog(LOG_WARNING, "The old version (" OLD_MODULE ") is also installed. Delete its folder.");
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);

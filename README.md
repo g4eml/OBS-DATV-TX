@@ -4,7 +4,7 @@ Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
 sound, in DVB-S2 or DVB-S to an ADALM-Pluto. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
-**Status: 0.6.1, early version.** It has been used with a real Pluto on Windows.
+**Status: 0.7.0, early version.** It has been used with a real Pluto on Windows.
 Try your own set-up into a dummy load or attenuator first. See "What has been
 tested".
 
@@ -97,6 +97,19 @@ always mono. The top audio frequency is roughly 2, 3 and 4 to 5 kHz.
 
 Start and stop can also be hotkeys (OBS Settings > Hotkeys).
 
+**Profiles**: each OBS profile (Profile menu) has its own settings, for example
+333 kS/s on QO-100 in one and 1000 kS/s on 437 MHz in another. A profile that has
+none yet starts with a copy of the current ones.
+- Switching profile also changes the frequency and output level. Check them
+  before you transmit. The window shows the profile's name, and closes when you
+  switch.
+- If you switch while on the air, the transmission goes on unchanged. The new
+  profile's settings are used after you stop.
+- If you switch while it is connecting, the start is cancelled.
+- The hotkeys are the same for all profiles.
+- OBS's own export and import of profiles leaves these settings out. They are in
+  `datv-tx.json` in the profile's folder.
+
 "Drive GPO0 high" gives a PTT signal on the Pluto's GPO0 pin. It is a low
 voltage logic signal and needs a transistor or optocoupler.
 
@@ -159,6 +172,9 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - H.264: the Windows plugin with the OBS 33.0.3 libraries under Wine, using x264,
   and on Linux; both decoded by the independent receiver.
 - Up-converter frequencies, with the LO below and above, on the emulated Pluto.
+- Switching, creating and removing OBS profiles, off the air, connecting and on
+  the air: in OBS 30 on Linux with the emulated Pluto. The same user confirmed
+  that profiles work in Windows OBS with a real Pluto.
 - The Controls panel button: in OBS 30 on Linux, and its code with the Windows Qt
   libraries of OBS 33.0.3 under Wine, but not in the complete Windows OBS.
 

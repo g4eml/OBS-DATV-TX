@@ -30,7 +30,7 @@ README status line, and update "What has been tested" in the README honestly.
 
 | File | Role |
 |---|---|
-| `src/plugin.cpp` | Module entry, settings window, settings file, hotkeys, button logic |
+| `src/plugin.cpp` | Module entry, settings window, settings per OBS profile, hotkeys, button logic |
 | `src/output.cpp` | The OBS output: threads, frame picking, rate and frequency planning, Pluto / UDP / file paths |
 | `src/encoder.cpp` | H.265, H.264 and AAC through the FFmpeg that OBS ships |
 | `src/tsmux.cpp` | Transport stream multiplexer, pulled by the modulator |
@@ -67,6 +67,15 @@ README status line, and update "What has been tested" in the README honestly.
   with H.264. Run it from deps/obs-win/bin/64bit.
 - `obs_output_force_stop()` on an idle output makes OBS hang on exit. Use
   `output_stop()`.
+- OBS replaces its video when a profile with other video settings is chosen and
+  updates only its own outputs. `transmit()` must call `obs_output_set_media()`
+  before each start, or the next start crashes OBS. A profile change while
+  connecting cancels the start.
+- Settings belong to the OBS profile (`datv-tx.json` in its folder). Every profile
+  gets its own hidden source, so a window left open cannot write into another
+  profile. They are swapped only off the air. `obs_output_update()` only adds
+  values: clear the output's settings first, or a frequency leaks between
+  profiles. Do not take OBS's hotkey lock while holding `control_lock`.
 - Property button callbacks must not trigger a rebuild of the window; that
   deletes the button being clicked. Change the properties and return true.
 - libiio 1.0 for Windows installs a `libiio.dll` "compatibility layer" whose 0.x
@@ -88,7 +97,7 @@ README status line, and update "What has been tested" in the README honestly.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.6.1
+## State at 0.7.0
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
@@ -102,6 +111,11 @@ Symbol rates 125 to 1000 kS/s work, except DVB-S at 125, which the Ryde did not
 lock to (leandvb decodes it; cause not known). 1500 and 2000 failed in 0.6.0 at
 6 and 8 MS/s. With 2 samples per symbol (0.6.1) both work on the Pluto, and the
 user saw no images on a spectrum analyser.
+
+Version 0.7.0: the user confirmed that settings per OBS profile work on the Pluto
+in Windows OBS. Switching while connecting or on the air, and creating, removing
+profiles were tested by us on the emulator only. Renaming a profile, and the
+"save changes?" question of a window left open, were not tested at all.
 
 Not yet confirmed on hardware: up-converter setting, F5OEO UDP mode, libiio 1.x,
 runs longer than 2 hours.
