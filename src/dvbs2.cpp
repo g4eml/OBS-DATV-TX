@@ -55,15 +55,6 @@ const ModCod *find_modcod(const std::string &modulation, const std::string &fec)
 	return nullptr;
 }
 
-const ModCod *closest_modcod(const std::string &modulation, int rate)
-{
-	const ModCod *best = nullptr;
-	for (auto &m : modcods())
-		if (modulation == m.modulation && (!best || m.rate <= rate))
-			best = &m;
-	return best;
-}
-
 /* ---- FEC parameters --------------------------------------------------- */
 
 struct Ldpc {

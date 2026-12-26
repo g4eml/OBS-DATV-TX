@@ -27,9 +27,6 @@ const std::vector<ModCod> &modcods();
 /* These return null if there is no such mode */
 const ModCod *find_modcod(int modcod);
 const ModCod *find_modcod(const std::string &modulation, const std::string &fec);
-/* The highest code rate of this modulation that is not above the given rate
- * index, or its lowest one */
-const ModCod *closest_modcod(const std::string &modulation, int rate);
 
 struct Config {
 	int modcod = 6; /* QPSK 2/3 */
@@ -48,12 +45,19 @@ struct Config {
 using cf = std::complex<float>;
 using PacketSource = std::function<void(uint8_t *packet188)>;
 
-class Modulator {
+/* What the transmit loop needs from a modulator, DVB-S or DVB-S2 */
+class SymbolSource {
+public:
+	virtual ~SymbolSource() = default;
+	virtual const std::vector<cf> &next_frame(const PacketSource &source) = 0;
+};
+
+class Modulator : public SymbolSource {
 public:
 	explicit Modulator(const Config &cfg);
 	/* Pulls TS packets as needed and produces exactly one PLFRAME of
 	 * unit mean power symbols. */
-	const std::vector<cf> &next_frame(const PacketSource &source);
+	const std::vector<cf> &next_frame(const PacketSource &source) override;
 
 private:
 	uint8_t next_ts_byte(const PacketSource &source);

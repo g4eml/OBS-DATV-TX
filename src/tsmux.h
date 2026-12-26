@@ -2,7 +2,7 @@
  * Pull-driven MPEG transport stream multiplexer for one H.265 or H.264 + AAC service.
  *
  * The transmitter asks for one packet per slot. When nothing is due a null
- * packet is returned, so the stream always fills the DVB-S2 channel exactly
+ * packet is returned, so the stream always fills the channel exactly
  * and PCR is locked to the real transmission clock.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later

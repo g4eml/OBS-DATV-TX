@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "controls_button.h"
-#include "dvbs2.h"
+#include "dvbs.h"
 #include "encoder.h"
 
 #include <atomic>
@@ -26,7 +26,7 @@ MODULE_EXPORT const char *obs_module_name(void)
 }
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "DVB-S2 amateur television transmitter for the ADALM-Pluto";
+	return "DVB-S and DVB-S2 amateur television transmitter for the ADALM-Pluto";
 }
 
 #define CONTROL_ID "datv_tx_control"
@@ -167,6 +167,44 @@ static void save_settings()
 /* Up to 0.1.3 this plugin was called pluto-datv */
 #define OLD_MODULE "pluto-datv"
 
+struct FecOption {
+	const char *name;
+	double rate;
+};
+
+/* The code rates of a standard and modulation, ascending */
+static std::vector<FecOption> fec_options(const std::string &standard, const std::string &modulation)
+{
+	std::vector<FecOption> list;
+	auto add = [&](const char *name) {
+		int k = 0, n = 1;
+		sscanf(name, "%d/%d", &k, &n);
+		list.push_back({name, (double)k / n});
+	};
+	if (standard == "DVB-S") {
+		for (auto &f : dvbs::fecs())
+			add(f.name);
+	} else {
+		for (auto &m : dvbs2::modcods())
+			if (modulation == m.modulation)
+				add(m.fec);
+	}
+	return list;
+}
+
+/* The same FEC if there is one, else the nearest lower one, else the lowest */
+static std::string closest_fec(const std::vector<FecOption> &list, const std::string &fec)
+{
+	int k = 0, n = 1;
+	if (sscanf(fec.c_str(), "%d/%d", &k, &n) != 2 || n <= 0)
+		k = 0, n = 1;
+	std::string best;
+	for (auto &f : list)
+		if (best.empty() || f.rate <= (double)k / n + 1e-9)
+			best = f.name;
+	return best;
+}
+
 /* Up to 0.4.1 modulation and FEC were one setting, the DVB-S2 MODCOD number */
 static void split_modcod(obs_data_t *s)
 {
@@ -175,7 +213,8 @@ static void split_modcod(obs_data_t *s)
 	const int old = (int)obs_data_get_int(s, S_OLD_MODCOD);
 	const dvbs2::ModCod *m = dvbs2::find_modcod(old);
 	if (!m && old >= 18 && old <= 28) { /* 16APSK 2/3 to 9/10, 32APSK 3/4 to 9/10 */
-		m = dvbs2::closest_modcod("8PSK", old < 24 ? old - 13 : old - 18);
+		const char *fec = dvbs2::find_modcod(old < 24 ? old - 12 : old - 17)->fec; /* of QPSK */
+		m = dvbs2::find_modcod("8PSK", closest_fec(fec_options("DVB-S2", "8PSK"), fec));
 		plog(LOG_WARNING, "16APSK and 32APSK are no longer offered. Changed to %s %s", m->modulation, m->fec);
 	}
 	if (m && !obs_data_has_user_value(s, S_MODULATION) && !obs_data_has_user_value(s, S_FEC)) {
@@ -237,9 +276,9 @@ static std::string rate_text(obs_data_t *s)
 {
 	RatePlan r = plan_rates(s);
 	if (!r.valid)
-		return "Not a DVB-S2 mode: 9/10 needs normal frames.";
+		return "Not a valid mode: with DVB-S2, 9/10 needs normal frames.";
 	char b[200];
-	const double occupied = obs_data_get_int(s, S_SR) * (1 + obs_data_get_int(s, S_ROLLOFF) / 100.0);
+	const double occupied = obs_data_get_int(s, S_SR) * (1 + r.rolloff_pct / 100.0);
 	snprintf(b, sizeof(b), "Channel %.1f kbit/s, video %d kbit/s, audio %d kbit/s, about %.0f kHz wide",
 		 r.channel / 1e3, r.video / 1000, r.audio / 1000, occupied);
 	return b;
@@ -295,32 +334,30 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 		show(n, udp);
 	show(S_FILE, mode == "tsfile" || mode == "iqfile");
 	show(S_STEREO, obs_data_get_int(s, S_ARATE) >= 24);
+	const bool s2 = strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S") != 0;
+	for (const char *n : {S_MODULATION, S_ROLLOFF, S_PILOTS, S_FRAME})
+		show(n, s2);
+	show("dvbs_note", !s2);
 	show(S_VRATE, !obs_data_get_bool(s, S_VAUTO));
 	obs_property_set_description(obs_properties_get(p, "rates"), rate_text(s).c_str());
 	return true;
 }
 
-static void fill_fec(obs_property_t *list, const std::string &modulation)
+static void fill_fec(obs_property_t *list, const std::vector<FecOption> &options)
 {
 	obs_property_list_clear(list);
-	for (auto &m : dvbs2::modcods())
-		if (modulation == m.modulation)
-			obs_property_list_add_string(list, m.fec, m.fec);
+	for (auto &f : options)
+		obs_property_list_add_string(list, f.name, f.name);
 }
 
-/* 8PSK has fewer code rates than QPSK */
+/* Standard or modulation changed: each has its own code rates */
 static bool on_modulation(obs_properties_t *p, obs_property_t *o, obs_data_t *s)
 {
-	const std::string modulation = obs_data_get_string(s, S_MODULATION), fec = obs_data_get_string(s, S_FEC);
-	fill_fec(obs_properties_get(p, S_FEC), modulation);
-	if (!dvbs2::find_modcod(modulation, fec)) {
-		int rate = 0;
-		for (auto &m : dvbs2::modcods())
-			if (fec == m.fec)
-				rate = m.rate;
-		if (const dvbs2::ModCod *m = dvbs2::closest_modcod(modulation, rate))
-			obs_data_set_string(s, S_FEC, m->fec);
-	}
+	const auto options = fec_options(obs_data_get_string(s, S_STANDARD), obs_data_get_string(s, S_MODULATION));
+	const std::string fec = obs_data_get_string(s, S_FEC), use = closest_fec(options, fec);
+	fill_fec(obs_properties_get(p, S_FEC), options);
+	if (!use.empty() && use != fec)
+		obs_data_set_string(s, S_FEC, use.c_str());
 	return on_change(p, o, s);
 }
 
@@ -401,13 +438,18 @@ static obs_properties_t *control_properties(void *)
 	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, "udp_note",
 				"Set frequency, power, symbol rate, modulation and PTT on the Pluto's own web page, "
-				"and choose the same modulation below.",
+				"and choose the same standard and modulation below.",
 				OBS_TEXT_INFO);
 	obs_properties_add_path(p, S_FILE, "File", OBS_PATH_FILE_SAVE, nullptr, nullptr);
 	o = obs_properties_add_int(p, S_MAXTIME, "Stop automatically after (0 = never)", 0, 600, 1);
 	obs_property_int_set_suffix(o, " min");
 
-	/* DVB-S2 */
+	/* Modulation */
+	o = obs_properties_add_list(p, S_STANDARD, "Standard", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(o, "DVB-S2", "DVB-S2");
+	obs_property_list_add_string(o, "DVB-S (older receivers)", "DVB-S");
+	obs_property_set_modified_callback(o, on_modulation);
+	obs_properties_add_text(p, "dvbs_note", "DVB-S always uses QPSK and roll-off 0.35.", OBS_TEXT_INFO);
 	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
@@ -417,7 +459,7 @@ static obs_properties_t *control_properties(void *)
 	obs_property_list_add_string(o, "8PSK", "8PSK");
 	obs_property_set_modified_callback(o, on_modulation);
 	o = obs_properties_add_list(p, S_FEC, "FEC", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	fill_fec(o, "QPSK");
+	fill_fec(o, fec_options("DVB-S2", "QPSK"));
 	obs_property_set_modified_callback(o, on_change);
 	o = obs_properties_add_list(p, S_ROLLOFF, "Roll-off", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(o, "0.20", 20);
@@ -465,7 +507,7 @@ static obs_properties_t *control_properties(void *)
 
 	if (active)
 		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, S_UDPPCT,
-				      S_FILE, S_MAXTIME, S_SR, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
+				      S_FILE, S_MAXTIME, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);
 	return p;

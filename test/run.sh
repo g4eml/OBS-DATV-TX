@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end test: real OBS -> plugin -> emulated Pluto -> DVB-S2 receiver.
+# End-to-end test: real OBS -> plugin -> emulated Pluto -> DVB-S / DVB-S2 receiver.
 #   test/run.sh ['{"extra":"settings"}'] [symbol rate in S/s] [samples per symbol]
 # Uses its own OBS configuration in deps/obs-config, never the user's.
 set -e
@@ -32,6 +32,10 @@ xvfb-run -a -s "-screen 0 1600x1200x24" bash -c "obs --multi > '$T/obs.log' 2>&1
   for i in \$(seq 12); do kill -0 \$O 2>/dev/null || exit 0; sleep 1; done; echo 'FAIL: OBS did not exit'; kill -9 \$O"
 grep -E '\[datv-tx\]|leaks' "$T/obs.log"
 echo "Attenuator writes, in order (must start and end at -89.75):"; grep -A1 hardwaregain "$T/commands.log" | grep "= "
-"$D/leandvb" --s16 -f $RATE --sr $SR --standard DVB-S2 --roll-off 0.2 --sampler rrc --ldpc-bf 100 < "$T/dac.bin" > "$T/air.ts" 2> "$T/rx.log" || true
+RX=$(python3 -c 'import json, sys
+s = json.loads(sys.argv[1])
+print("--standard DVB-S --viterbi --roll-off 0.35 --cr " + s.get("fec", "2/3") if s.get("standard") == "DVB-S"
+      else "--standard DVB-S2 --ldpc-bf 100 --roll-off %.2f" % (s.get("rolloff", 20) / 100))' "$EXTRA")
+"$D/leandvb" --s16 -f $RATE --sr $SR $RX --sampler rrc < "$T/dac.bin" > "$T/air.ts" 2> "$T/rx.log" || true
 BR=$(sed -nE 's/.*TS ([0-9.]+) kbit.*/\1/p' "$T/obs.log" | head -1)
 python3 test/tscheck.py "$T/air.ts" "$(python3 -c "print($BR*1000)")"

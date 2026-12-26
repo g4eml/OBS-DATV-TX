@@ -1,7 +1,7 @@
 # DATV Tx: notes for Claude
 
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
-builds a transport stream, modulates DVB-S2 and transmits through an
+builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
 ADALM-Pluto. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
 standard firmware (F5OEO firmware also possible) and libiio 0.26. More
 transmitters may be added, hence the general name.
@@ -15,6 +15,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run.sh             # real OBS -> emulated Pluto -> independent receiver
     ./test/run.sh '{"modulation":"8PSK","fec":"2/3","pilots":true}'  # with other settings
     ./test/run.sh '{"symbol_rate_ks":1000}' 1000000 4      # rate, samples/symbol
+    ./test/run.sh '{"standard":"DVB-S","fec":"3/4"}'       # DVB-S
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
@@ -34,6 +35,7 @@ README status line, and update "What has been tested" in the README honestly.
 | `src/encoder.cpp` | H.265, H.264 and AAC through the FFmpeg that OBS ships |
 | `src/tsmux.cpp` | Transport stream multiplexer, pulled by the modulator |
 | `src/dvbs2.cpp` | DVB-S2 modulator and pulse shaping; `ldpc_tables.h` are standard tables |
+| `src/dvbs.cpp` | DVB-S modulator; shares the pulse shaping in `dvbs2.cpp` |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/controls_button.cpp` | Button in the OBS Controls panel |
 
@@ -83,12 +85,12 @@ README status line, and update "What has been tested" in the README honestly.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.5.0
+## State at 0.6.0
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
 H.264 also confirmed. The separate modulation and FEC settings (0.5.0) work on
-the Pluto; which modes were tried is not recorded. Not yet confirmed on hardware: audio below 24 kbit/s,
+the Pluto, and so does DVB-S (0.6.0); which modes were tried is not recorded. Not yet confirmed on hardware: audio below 24 kbit/s,
 up-converter setting, PTT on GPO0, F5OEO UDP
 mode, libiio 1.x, runs of many hours.
 

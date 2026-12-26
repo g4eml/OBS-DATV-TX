@@ -1,9 +1,10 @@
 # DATV Tx for OBS Studio
 
 Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
-sound, in DVB-S2 to an ADALM-Pluto. The defaults are 333 kS/s, QPSK 2/3, roll-off 0.20.
+sound, in DVB-S2 or DVB-S to an ADALM-Pluto. The defaults are DVB-S2, 333 kS/s,
+QPSK 2/3, roll-off 0.20.
 
-**Status: 0.5.0, early version.** It has been used with a real Pluto on Windows.
+**Status: 0.6.0, early version.** It has been used with a real Pluto on Windows.
 Try your own set-up into a dummy load or attenuator first. See "What has been
 tested".
 
@@ -51,10 +52,11 @@ x265 is used by default on Linux.
 1. Enter your callsign. It is sent as the service name. **Provider name** is the
    second text that receivers show, "Amateur TV" unless you change it.
 2. Choose where to send:
-   - **Pluto, standard firmware**: the plugin does the DVB-S2 modulation itself.
+   - **Pluto, standard firmware**: the plugin does the modulation itself.
    - **Pluto, F5OEO DATV firmware**: the plugin sends a transport stream to UDP
-     port 8282 and the Pluto modulates it. Set frequency, power, modulation and
-     PTT on the Pluto's web page, and the same modulation in the plugin.
+     port 8282 and the Pluto modulates it. Set frequency, power, standard,
+     modulation and PTT on the Pluto's web page, and the same standard and
+     modulation in the plugin.
    - **Test: transport stream file**: no radio. Play the result in VLC.
 3. Choose a channel, or "Other frequency". This is always the frequency **on the
    air**.
@@ -75,11 +77,16 @@ settings, without opening the window. It is red while on the air and amber while
 connecting or stopping. If a start fails, the window opens and shows the reason.
 There is no confirmation, so one click transmits.
 
-**Modulation** is QPSK or 8PSK, and **FEC** is the share of the bits that carries
+**Standard**: DVB-S2 carries more video in the same bandwidth and works with weaker
+signals. DVB-S is for receivers that cannot do DVB-S2. It always uses QPSK and
+roll-off 0.35, with FEC 1/2, 2/3, 3/4, 5/6 or 7/8. Many receivers have to be set
+to the standard in use.
+
+For DVB-S2, **Modulation** is QPSK or 8PSK, and **FEC** is the share of the bits that carries
 data: 1/4 to 9/10 with QPSK, 3/5 to 9/10 with 8PSK. 8PSK and higher FEC values
 leave more room for video but need a stronger signal. If you change the
-modulation and it does not have the chosen FEC, the nearest lower one is
-selected, or 3/5 if there is none. 9/10 needs normal frames.
+standard or modulation and it does not have the chosen FEC, the nearest lower one
+is selected, or the lowest if there is none. 9/10 needs normal frames.
 
 **Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
 more bits for the same quality, but more receivers and encoders support it. For
@@ -130,6 +137,9 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   decoded without errors by an independent receiver (leandvb). Short-frame 2/5
   could not be checked that way because leandvb has an error in that table.
   Its table here matches a third implementation.
+- DVB-S: all five FEC values decoded without errors by leandvb, and the complete
+  chain on Linux to the emulated Pluto. Also reported working with a real Pluto
+  (0.6.0); the FEC, symbol rate and receiver used were not recorded.
 - The complete chain on Linux in OBS 30: OBS to an emulated Pluto (Analog
   Devices iio-emu), and the received samples demodulated without packet loss.
 - Transport stream timing, audio to picture offset (15 ms), start and stop,

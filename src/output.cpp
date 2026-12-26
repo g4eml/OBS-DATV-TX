@@ -1,8 +1,8 @@
 /*
- * The OBS output: raw video and audio in, DVB-S2 on the air.
+ * The OBS output: raw video and audio in, DVB-S or DVB-S2 on the air.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#include "dvbs2.h" /* std headers before the OBS ones */
+#include "dvbs.h" /* std headers before the OBS ones */
 #include "encoder.h"
 #include "pluto.h"
 #include "tsmux.h"
@@ -55,6 +55,7 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, S_PTT, false);
 	obs_data_set_default_int(s, S_MAXTIME, 0);
 	obs_data_set_default_int(s, S_SR, 333);
+	obs_data_set_default_string(s, S_STANDARD, "DVB-S2");
 	obs_data_set_default_string(s, S_MODULATION, "QPSK");
 	obs_data_set_default_string(s, S_FEC, "2/3");
 	obs_data_set_default_bool(s, S_FRAME, false);
@@ -76,6 +77,11 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_int(s, S_UDPPCT, 90);
 }
 
+static bool is_dvbs(obs_data_t *s)
+{
+	return !strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S");
+}
+
 static dvbs2::Config modulation(obs_data_t *s)
 {
 	dvbs2::Config c;
@@ -90,11 +96,22 @@ static dvbs2::Config modulation(obs_data_t *s)
 RatePlan plan_rates(obs_data_t *s)
 {
 	RatePlan p;
-	dvbs2::Config c = modulation(s);
-	p.valid = c.valid();
-	if (!p.valid)
-		return p;
-	p.channel = c.ts_bitrate(obs_data_get_int(s, S_SR) * 1000.0);
+	const double symbol_rate = obs_data_get_int(s, S_SR) * 1000.0;
+	if (is_dvbs(s)) {
+		const dvbs::Fec *fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
+		p.valid = fec != nullptr;
+		if (!p.valid)
+			return p;
+		p.channel = dvbs::ts_bitrate(*fec, symbol_rate);
+		p.rolloff_pct = dvbs::ROLLOFF_PCT;
+	} else {
+		dvbs2::Config c = modulation(s);
+		p.valid = c.valid();
+		if (!p.valid)
+			return p;
+		p.channel = c.ts_bitrate(symbol_rate);
+		p.rolloff_pct = c.rolloff_pct;
+	}
 	p.mux = p.channel;
 	if (!strcmp(obs_data_get_string(s, S_MODE), "udp"))
 		p.mux *= obs_data_get_int(s, S_UDPPCT) / 100.0;
@@ -202,7 +219,9 @@ private:
 
 	/* settings for this run */
 	std::string mode, host, file, callsign, provider;
-	dvbs2::Config mod_cfg;
+	bool use_dvbs = false;
+	dvbs2::Config mod_cfg;             /* DVB-S2 */
+	const dvbs::Fec *dvbs_fec = nullptr; /* DVB-S */
 	int symbol_rate = 0, port = 0, max_minutes = 0;
 	PlutoTx::Config pluto_cfg;
 	FreqPlan freq;
@@ -246,7 +265,9 @@ bool DatvOutput::start()
 	port = (int)obs_data_get_int(s, S_PORT);
 	max_minutes = (int)obs_data_get_int(s, S_MAXTIME);
 	symbol_rate = (int)obs_data_get_int(s, S_SR) * 1000;
+	use_dvbs = is_dvbs(s);
 	mod_cfg = modulation(s);
+	dvbs_fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
 	rates = plan_rates(s);
 	gain = obs_data_get_double(s, S_GAIN);
 	delay_ms = (int)obs_data_get_int(s, S_DELAY);
@@ -280,7 +301,8 @@ bool DatvOutput::start()
 	else if (mode == "pluto" && !freq.error.empty())
 		err = freq.error;
 	else if (!rates.valid)
-		err = "This combination of modulation, FEC and frame length is not part of DVB-S2.";
+		err = use_dvbs ? "This FEC is not part of DVB-S."
+			       : "This combination of modulation, FEC and frame length is not part of DVB-S2.";
 	else if (symbol_rate < 125000 || symbol_rate > 2000000)
 		err = "The symbol rate must be between 125 and 2000 kS/s.";
 	else if (!size_ok)
@@ -459,8 +481,12 @@ bool DatvOutput::run_modulator(std::string &err)
 		plog(LOG_INFO, "Writing int16 IQ at %lld S/s to %s", fs, file.c_str());
 	}
 
-	dvbs2::Modulator mod(mod_cfg);
-	dvbs2::Interpolator shaper(osr, mod_cfg.rolloff_pct / 100.f);
+	std::unique_ptr<dvbs2::SymbolSource> mod;
+	if (use_dvbs)
+		mod.reset(new dvbs::Modulator(*dvbs_fec));
+	else
+		mod.reset(new dvbs2::Modulator(mod_cfg));
+	dvbs2::Interpolator shaper(osr, rates.rolloff_pct / 100.f);
 	std::vector<int16_t> iq;
 	std::vector<dvbs2::cf> mirrored;
 	size_t used = 0; /* int16 values already sent */
@@ -492,7 +518,7 @@ bool DatvOutput::run_modulator(std::string &err)
 				iq.erase(iq.begin(), iq.begin() + (ptrdiff_t)used);
 				used = 0;
 			}
-			auto &sym = mod.next_frame([this](uint8_t *p) {
+			auto &sym = mod->next_frame([this](uint8_t *p) {
 				mux->next_packet(p, (int64_t)os_gettime_ns());
 				bytes += 188;
 			});
@@ -640,9 +666,9 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	mc.delay_ms = delay_ms;
 	mux.reset(new TsMux(mc));
 
-	const dvbs2::ModCod *m = dvbs2::find_modcod(mod_cfg.modcod);
-	plog(LOG_INFO, "%s %s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
-	     m->modulation, m->fec, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
+	const dvbs2::ModCod *m = use_dvbs ? nullptr : dvbs2::find_modcod(mod_cfg.modcod);
+	plog(LOG_INFO, "%s %s %s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
+	     m ? "DVB-S2" : "DVB-S", m ? m->modulation : "QPSK", m ? m->fec : dvbs_fec->name, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
 	     vcfg.width, vcfg.height, vcfg.fps, venc->codec_name(), rates.audio / 1000);
 
 	struct video_scale_info vi = {};
@@ -736,7 +762,7 @@ void register_datv_output()
 	struct obs_output_info i = {};
 	i.id = DATV_OUTPUT_ID;
 	i.flags = OBS_OUTPUT_AV;
-	i.get_name = [](void *) { return "DATV Tx (DVB-S2)"; };
+	i.get_name = [](void *) { return "DATV Tx"; };
 	i.create = [](obs_data_t *, obs_output_t *o) -> void * { return new DatvOutput(o); };
 	i.destroy = [](void *d) { delete (DatvOutput *)d; };
 	i.start = [](void *d) { return ((DatvOutput *)d)->start(); };
