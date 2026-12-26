@@ -1,0 +1,158 @@
+# DATV Tx for OBS Studio
+
+Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
+sound, in DVB-S2 to an ADALM-Pluto. The defaults are 333 kS/s, QPSK 2/3, roll-off 0.20.
+
+**Status: 0.4.1, early version.** It has been used with a real Pluto on Windows.
+Try your own set-up into a dummy load or attenuator first. See "What has been
+tested".
+
+You need an amateur licence that covers the frequency you use.
+
+## Install on Windows (OBS 33.x, 64-bit)
+
+1. Close OBS. **If you have version 0.1.x, which was called `pluto-datv`, delete
+   the folder `C:\ProgramData\obs-studio\plugins\pluto-datv`.** Its settings and
+   hotkeys are taken over the first time the new version runs.
+2. Copy the `datv-tx` folder from the zip into
+   `C:\ProgramData\obs-studio\plugins\` (create `plugins` if needed). You should
+   end up with
+   `C:\ProgramData\obs-studio\plugins\datv-tx\datv-tx.dll`.
+3. Install the Pluto USB driver from Analog Devices.
+4. Install **libiio** for Windows from the releases page of
+   github.com/analogdevicesinc/libiio. Either 0.26 / 0.25 or 1.0 works.
+   The plugin tries 0.x (`libiio.dll`) first, then 1.x (`libiio1.dll`).
+   Installing 1.0 replaces the 0.x `libiio.dll` with a compatibility file. In
+   the Windows build of 1.0 that file does not expose the 0.x functions, so
+   other programs written for 0.x may stop working. This plugin uses
+   `libiio1.dll` directly in that case.
+   To give the plugin its own copy, put `libiio.dll` (or
+   `libiio1.dll`) and the DLLs that come with it into `C:\ProgramData\obs-studio\plugins\datv-tx\data\libiio\`. The
+   plugin looks there first. The OBS log shows which copy and version it used.
+   libiio is not needed for the F5OEO firmware mode.
+
+**H.265** on Windows needs a graphics chip that can encode it: NVIDIA (NVENC), AMD
+(AMF), or Intel and others through Windows Media Foundation. **H.264** works on any
+PC, because OBS includes the x264 software encoder.
+
+## Install on Linux
+
+    sudo apt install cmake g++ pkg-config libobs-dev libavcodec-dev libavutil-dev libsimde-dev libiio0
+    cmake -B build && cmake --build build
+    mkdir -p ~/.config/obs-studio/plugins/datv-tx/bin/64bit
+    cp build/datv-tx.so ~/.config/obs-studio/plugins/datv-tx/bin/64bit/
+
+x265 is used by default on Linux.
+
+## Use
+
+**Tools > DATV Tx**
+
+1. Enter your callsign. It is sent as the service name. **Provider name** is the
+   second text that receivers show, "Amateur TV" unless you change it.
+2. Choose where to send:
+   - **Pluto, standard firmware**: the plugin does the DVB-S2 modulation itself.
+   - **Pluto, F5OEO DATV firmware**: the plugin sends a transport stream to UDP
+     port 8282 and the Pluto modulates it. Set frequency, power, modulation and
+     PTT on the Pluto's web page, and the same modulation in the plugin.
+   - **Test: transport stream file**: no radio. Play the result in VLC.
+3. Choose a channel, or "Other frequency". This is always the frequency **on the
+   air**.
+   If you use an up-converter, choose where its LO is and enter the LO frequency.
+   The Pluto is then tuned to the difference: with the LO below, on-air minus LO;
+   with the LO above, LO minus on-air, and the spectrum is inverted to cancel the
+   inversion in the converter. The window shows both frequencies. Example: 2409.25
+   MHz with an LO of 1968 MHz puts the Pluto on 441.25 MHz. Enter the measured LO
+   frequency if you know it, to 1 Hz.
+4. Press **Start transmitting**.
+
+The output level starts at -30 dB and can be changed while transmitting. Start
+low and raise it while you watch the spectrum. On QO-100, QPSK signals should
+stay at least 1 dB below the beacon's power density.
+
+The **DATV Tx** button in the OBS Controls panel starts and stops with the same
+settings, without opening the window. It is red while on the air and amber while
+connecting or stopping. If a start fails, the window opens and shows the reason.
+There is no confirmation, so one click transmits.
+
+**Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
+more bits for the same quality, but more receivers and encoders support it. For
+H.264 at 333 kS/s, try a smaller picture such as 960x540 or 640x360.
+
+**Audio bitrate**: 8, 12 and 16 kbit/s are for speech at narrow bandwidths, and are
+always mono. The top audio frequency is roughly 2, 3 and 4 to 5 kHz.
+
+Start and stop can also be hotkeys (OBS Settings > Hotkeys).
+
+"Drive GPO0 high" gives a PTT signal on the Pluto's GPO0 pin. It is a low
+voltage logic signal and needs a transistor or optocoupler.
+
+## Transmitter safety
+
+- The attenuator is at maximum while the Pluto tunes and calibrates, and opens
+  only when valid signal is flowing. On stop it closes first, then PTT is
+  released, then the local oscillator is switched off.
+- If OBS crashes or the cable is pulled, none of that can happen. Do not
+  leave a power amplifier unattended.
+- The Pluto itself may radiate a little when it is powered up. Switch the
+  amplifier on after it.
+- The Pluto's output is not filtered. Use a suitable band-pass filter before an
+  amplifier.
+
+## If something goes wrong
+
+The top of the window shows the reason for the last stop. More detail is in the
+OBS log (Help > Log Files), on lines that contain `datv-tx`.
+
+| Symptom | Try |
+|---|---|
+| Not in the Tools menu | The OBS version differs from the build. Windows needs OBS 33.x |
+| No button in the Controls panel | A new OBS version may have changed the panel. Use the Tools menu or a hotkey |
+| No working H.265 encoder | Update the graphics driver, choose the encoder by hand, or use H.264 |
+| "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
+| "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
+| F5OEO firmware breaks up | Lower "Stream rate, share of the channel" |
+
+## What has been tested
+
+- On the air by a user: Windows, OBS 33.0.2, a real Pluto and libiio 0.x on
+  437 MHz into a Ryde receiver, at 333, 500 and 1000 kS/s without dropouts.
+  H.264 was also confirmed on the air.
+- All 28 DVB-S2 modes with normal frames, and 16 modes with short frames,
+  decoded without errors by an independent receiver (leandvb). Short-frame 2/5
+  could not be checked that way because leandvb has an error in that table.
+  Its table here matches a third implementation.
+- The complete chain on Linux in OBS 30: OBS to an emulated Pluto (Analog
+  Devices iio-emu), and the received samples demodulated without packet loss.
+- Transport stream timing, audio to picture offset (15 ms), start and stop,
+  missing radio, missing callsign.
+- The Windows DLL loads into the OBS 33.0.3 libraries under Wine and its
+  modulator output is identical to the Linux one.
+
+- libiio 1.0.0 and 1.1.0 used directly, on Linux with the emulated Pluto, and
+  1.0.0 in a Windows build under Wine over the network. The samples sent were
+  identical to those sent through libiio 0.25.
+
+- H.264: the Windows plugin with the OBS 33.0.3 libraries under Wine, using x264,
+  and on Linux; both decoded by the independent receiver.
+- Up-converter frequencies, with the LO below and above, on the emulated Pluto.
+- The Controls panel button: in OBS 30 on Linux, and its code with the Windows Qt
+  libraries of OBS 33.0.3 under Wine, but not in the complete Windows OBS.
+
+Not tested: a real up-converter, H.264 with graphics card encoders, audio below 24 kbit/s
+on a real receiver, libiio 1.x with a real Pluto or over USB, the PTT pin, F5OEO
+firmware, runs of many hours, macOS.
+
+## Developing
+
+On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
+
+    ./setup-dev.sh            # once
+    ./test/run.sh             # end-to-end test with an emulated Pluto
+    ./package-windows.sh      # Windows zip in dist/
+
+`CLAUDE.md` describes the design and the pitfalls.
+
+## Licence
+
+GPL-3.0-or-later. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.

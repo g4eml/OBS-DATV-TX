@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <obs-module.h>
+#include <string>
+
+#define DATV_OUTPUT_ID "datv_tx_output"
+#define VERSION "0.4.1"
+
+#define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
+
+/* Setting names, shared by the output and the control window */
+#define S_CALL "callsign"
+#define S_PROVIDER "provider"
+#define S_MODE "mode" /* pluto, udp, tsfile, iqfile */
+#define S_URI "uri"
+#define S_CHANNEL "channel"
+#define S_FREQ "freq_mhz"
+#define S_UPCONV "upconverter" /* none, below, above (where the LO is) */
+#define S_LO "upconverter_lo_mhz"
+#define S_GAIN "gain_db"
+#define S_PTT "gpo0_ptt"
+#define S_MAXTIME "max_minutes"
+#define S_SR "symbol_rate_ks"
+#define S_MODCOD "modcod"
+#define S_FRAME "short_frames"
+#define S_PILOTS "pilots"
+#define S_ROLLOFF "rolloff"
+#define S_FORMAT "video_format" /* h265, h264 */
+#define S_CODEC "video_codec"
+#define S_SIZE "video_size"
+#define S_FPS "fps"
+#define S_EFFORT "effort"
+#define S_VAUTO "video_auto"
+#define S_VRATE "video_kbps"
+#define S_ARATE "audio_kbps"
+#define S_STEREO "stereo"
+#define S_TRACK "audio_track"
+#define S_DELAY "delay_ms"
+#define S_HOST "udp_host"
+#define S_PORT "udp_port"
+#define S_UDPPCT "udp_percent"
+#define S_FILE "file"
+
+void register_datv_output();
+void output_defaults(obs_data_t *s);
+/* Live changes while transmitting */
+void output_set_gain(obs_output_t *output, double gain_db);
+/* True from the start request until the transmitter is off, connecting included */
+bool output_running(obs_output_t *output);
+void output_stop(obs_output_t *output);
+enum class Phase { Idle, Connecting, OnAir, Stopping };
+Phase output_phase(obs_output_t *output);
+/* Called from any thread when the phase changes. failed: it ended in an error */
+extern void (*output_phase_changed)(bool failed);
+std::string output_status(obs_output_t *output);
+
+struct RatePlan {
+	bool valid = false;
+	double channel = 0; /* DVB-S2 net bit rate */
+	double mux = 0;     /* rate produced by the multiplexer */
+	int video = 0, audio = 0;
+};
+RatePlan plan_rates(obs_data_t *s);
+
+struct FreqPlan {
+	double air = 0, pluto = 0; /* MHz */
+	bool converted = false;
+	bool invert = false; /* LO above the output mirrors the spectrum */
+	std::string error;   /* empty if usable */
+};
+FreqPlan plan_frequency(obs_data_t *s);

@@ -1,0 +1,781 @@
+/*
+ * The OBS output: raw video and audio in, DVB-S2 on the air.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "dvbs2.h" /* std headers before the OBS ones */
+#include "encoder.h"
+#include "pluto.h"
+#include "tsmux.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <netdb.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+#include "output.h"
+#include <util/platform.h>
+
+using Clock = std::chrono::steady_clock;
+
+void (*output_phase_changed)(bool failed) = nullptr;
+
+static void phase_changed(bool failed = false)
+{
+	if (output_phase_changed)
+		output_phase_changed(failed);
+}
+
+static const float IQ_RMS = 0.35f; /* leaves room for the 32APSK peaks */
+
+void output_defaults(obs_data_t *s)
+{
+	obs_data_set_default_string(s, S_CALL, "");
+	obs_data_set_default_string(s, S_PROVIDER, "Amateur TV");
+	obs_data_set_default_string(s, S_MODE, "pluto");
+	obs_data_set_default_string(s, S_URI, "auto");
+	obs_data_set_default_double(s, S_CHANNEL, 2409.25);
+	obs_data_set_default_double(s, S_FREQ, 437.0);
+	obs_data_set_default_string(s, S_UPCONV, "none");
+	obs_data_set_default_double(s, S_LO, 0);
+	obs_data_set_default_double(s, S_GAIN, -30);
+	obs_data_set_default_bool(s, S_PTT, false);
+	obs_data_set_default_int(s, S_MAXTIME, 0);
+	obs_data_set_default_int(s, S_SR, 333);
+	obs_data_set_default_int(s, S_MODCOD, 6);
+	obs_data_set_default_bool(s, S_FRAME, false);
+	obs_data_set_default_bool(s, S_PILOTS, false);
+	obs_data_set_default_int(s, S_ROLLOFF, 20);
+	obs_data_set_default_string(s, S_FORMAT, "h265");
+	obs_data_set_default_string(s, S_CODEC, "auto");
+	obs_data_set_default_string(s, S_SIZE, "1280x720");
+	obs_data_set_default_int(s, S_FPS, 25);
+	obs_data_set_default_int(s, S_EFFORT, 1);
+	obs_data_set_default_bool(s, S_VAUTO, true);
+	obs_data_set_default_int(s, S_VRATE, 300);
+	obs_data_set_default_int(s, S_ARATE, 32);
+	obs_data_set_default_bool(s, S_STEREO, false);
+	obs_data_set_default_int(s, S_TRACK, 1);
+	obs_data_set_default_int(s, S_DELAY, 1000);
+	obs_data_set_default_string(s, S_HOST, "192.168.2.1");
+	obs_data_set_default_int(s, S_PORT, 8282);
+	obs_data_set_default_int(s, S_UDPPCT, 90);
+}
+
+static dvbs2::Config modulation(obs_data_t *s)
+{
+	dvbs2::Config c;
+	c.modcod = (int)obs_data_get_int(s, S_MODCOD);
+	c.short_frames = obs_data_get_bool(s, S_FRAME);
+	c.pilots = obs_data_get_bool(s, S_PILOTS);
+	c.rolloff_pct = (int)obs_data_get_int(s, S_ROLLOFF);
+	return c;
+}
+
+RatePlan plan_rates(obs_data_t *s)
+{
+	RatePlan p;
+	dvbs2::Config c = modulation(s);
+	p.valid = c.valid();
+	if (!p.valid)
+		return p;
+	p.channel = c.ts_bitrate(obs_data_get_int(s, S_SR) * 1000.0);
+	p.mux = p.channel;
+	if (!strcmp(obs_data_get_string(s, S_MODE), "udp"))
+		p.mux *= obs_data_get_int(s, S_UDPPCT) / 100.0;
+	p.audio = (int)obs_data_get_int(s, S_ARATE) * 1000;
+	const int fit = auto_video_bitrate(p.mux, p.audio, AudioEncoder::sample_rate_for(p.audio), (double)obs_data_get_int(s, S_FPS));
+	p.video = fit;
+	if (!obs_data_get_bool(s, S_VAUTO)) /* never more than fits */
+		p.video = std::min(fit, (int)obs_data_get_int(s, S_VRATE) * 1000);
+	return p;
+}
+
+FreqPlan plan_frequency(obs_data_t *s)
+{
+	FreqPlan f;
+	const double channel = obs_data_get_double(s, S_CHANNEL); /* 0: other */
+	const std::string conv = obs_data_get_string(s, S_UPCONV);
+	const double lo = obs_data_get_double(s, S_LO);
+	f.air = f.pluto = channel > 0 ? channel : obs_data_get_double(s, S_FREQ);
+	f.converted = conv == "below" || conv == "above";
+	f.invert = conv == "above";
+	if (f.converted) {
+		if (lo <= 0) {
+			f.error = "Enter the up-converter's LO frequency.";
+			return f;
+		}
+		f.pluto = f.invert ? lo - f.air : f.air - lo;
+		if (f.pluto <= 0) {
+			f.error = f.invert ? "The up-converter LO must be above the transmit frequency."
+					   : "The up-converter LO must be below the transmit frequency.";
+			return f;
+		}
+	}
+	if (f.pluto < 70 || f.pluto > 6000) {
+		char b[160];
+		snprintf(b, sizeof(b), "The Pluto would need %.6f MHz, which is outside its range.", f.pluto);
+		f.error = b;
+	}
+	return f;
+}
+
+/* ---- the output ------------------------------------------------------- */
+
+class DatvOutput {
+public:
+	explicit DatvOutput(obs_output_t *o) : output(o) {}
+	~DatvOutput()
+	{
+		stop();
+		if (tx_thread.joinable())
+			tx_thread.join();
+		clear_queue();
+	}
+	bool start();
+	void stop()
+	{
+		{
+			std::lock_guard<std::mutex> g(wait_lock);
+			stopping = true;
+		}
+		wait_cv.notify_all();
+		if (running)
+			phase_changed();
+	}
+	void on_video(struct video_data *v);
+	void on_audio(struct audio_data *a);
+	std::string status();
+	bool is_running() const { return running; }
+	Phase phase() const { return !running ? Phase::Idle : stopping ? Phase::Stopping : on_air ? Phase::OnAir : Phase::Connecting; }
+	std::atomic<double> gain{-90};
+	std::atomic<uint64_t> bytes{0};
+	std::atomic<uint64_t> dropped{0};
+
+private:
+	void run();
+	bool transmit(std::string &err, int &code);
+	bool run_modulator(std::string &err);
+	bool run_ts(std::string &err);
+	void encode_loop();
+	bool time_up();
+	void clear_queue()
+	{
+		std::lock_guard<std::mutex> g(q_lock);
+		for (auto *f : queue)
+			av_frame_free(&f);
+		queue.clear();
+	}
+	void set_state(const std::string &s)
+	{
+		std::lock_guard<std::mutex> g(state_lock);
+		state = s;
+	}
+	bool wait_stop(Clock::time_point until)
+	{
+		std::unique_lock<std::mutex> g(wait_lock);
+		return wait_cv.wait_until(g, until, [this] { return stopping.load(); });
+	}
+
+	obs_output_t *output;
+	std::thread tx_thread;
+	std::atomic<bool> stopping{false}, accepting{false}, running{false}, on_air{false};
+	std::mutex wait_lock, state_lock;
+	std::condition_variable wait_cv;
+	std::string state;
+	Clock::time_point started{};
+
+	/* settings for this run */
+	std::string mode, host, file, callsign, provider;
+	dvbs2::Config mod_cfg;
+	int symbol_rate = 0, port = 0, max_minutes = 0;
+	PlutoTx::Config pluto_cfg;
+	FreqPlan freq;
+	RatePlan rates;
+	VideoEncoder::Config vcfg;
+	int channels = 1;
+	int delay_ms = 1000;
+
+	std::unique_ptr<TsMux> mux;
+	std::unique_ptr<VideoEncoder> venc;
+	AudioEncoder aenc;
+
+	/* frame queue between the OBS video thread and the encoder */
+	std::mutex q_lock;
+	std::condition_variable q_cv;
+	std::deque<AVFrame *> queue;
+	int64_t first_ts = -1, last_index = -1;
+	std::atomic<bool> encoder_failed{false};
+};
+
+static bool parse_size(const char *s, int &w, int &h)
+{
+	return s && sscanf(s, "%dx%d", &w, &h) == 2 && w >= 64 && h >= 64 && w <= 1920 && h <= 1088;
+}
+
+bool DatvOutput::start()
+{
+	if (running)
+		return false;
+	if (tx_thread.joinable())
+		tx_thread.join();
+	clear_queue();
+
+	obs_data_t *s = obs_output_get_settings(output);
+	std::string err;
+	callsign = obs_data_get_string(s, S_CALL);
+	provider = obs_data_get_string(s, S_PROVIDER);
+	mode = obs_data_get_string(s, S_MODE);
+	host = obs_data_get_string(s, S_HOST);
+	file = obs_data_get_string(s, S_FILE);
+	port = (int)obs_data_get_int(s, S_PORT);
+	max_minutes = (int)obs_data_get_int(s, S_MAXTIME);
+	symbol_rate = (int)obs_data_get_int(s, S_SR) * 1000;
+	mod_cfg = modulation(s);
+	rates = plan_rates(s);
+	gain = obs_data_get_double(s, S_GAIN);
+	delay_ms = (int)obs_data_get_int(s, S_DELAY);
+	channels = obs_data_get_bool(s, S_STEREO) && rates.audio >= 24000 ? 2 : 1;
+
+	pluto_cfg = {};
+	pluto_cfg.uri = obs_data_get_string(s, S_URI);
+	freq = plan_frequency(s);
+	pluto_cfg.freq_hz = freq.pluto * 1e6;
+	pluto_cfg.gpo0_ptt = obs_data_get_bool(s, S_PTT);
+	if (char *dir = obs_module_file("libiio")) {
+		pluto_cfg.libiio_dir = dir;
+		bfree(dir);
+	}
+
+	vcfg = {};
+	vcfg.h264 = !strcmp(obs_data_get_string(s, S_FORMAT), "h264");
+	vcfg.codec = obs_data_get_string(s, S_CODEC);
+	vcfg.fps = (int)obs_data_get_int(s, S_FPS);
+	vcfg.effort = (int)obs_data_get_int(s, S_EFFORT);
+	vcfg.bitrate = rates.video;
+	vcfg.vbv_ms = delay_ms * 7 / 10;
+	const bool size_ok = parse_size(obs_data_get_string(s, S_SIZE), vcfg.width, vcfg.height);
+	obs_output_set_mixer(output, (size_t)obs_data_get_int(s, S_TRACK) - 1);
+	obs_data_release(s);
+
+	while (!callsign.empty() && callsign.back() == ' ')
+		callsign.pop_back();
+	if (callsign.empty())
+		err = "Enter your callsign first. It is sent as the service name.";
+	else if (mode == "pluto" && !freq.error.empty())
+		err = freq.error;
+	else if (!rates.valid)
+		err = "This combination of modulation and frame length is not part of DVB-S2.";
+	else if (symbol_rate < 125000 || symbol_rate > 2000000)
+		err = "The symbol rate must be between 125 and 2000 kS/s.";
+	else if (!size_ok)
+		err = "The picture size must look like 1280x720.";
+	else if (rates.video < 40000)
+		err = "Too little room for video. Use a higher symbol rate or FEC, or less audio.";
+	else if ((mode == "tsfile" || mode == "iqfile") && file.empty())
+		err = "Choose a file name first.";
+
+	struct obs_video_info ovi;
+	if (err.empty() && obs_get_video_info(&ovi)) {
+		const double obs_fps = (double)ovi.fps_num / ovi.fps_den;
+		if (vcfg.fps > obs_fps + 0.01)
+			err = "OBS runs at fewer frames per second than the requested transmit rate.";
+	}
+	if (!err.empty()) {
+		obs_output_set_last_error(output, err.c_str());
+		set_state("Not transmitting: " + err);
+		plog(LOG_WARNING, "%s", err.c_str());
+		return false;
+	}
+	if (!obs_output_can_begin_data_capture(output, OBS_OUTPUT_AV))
+		return false;
+
+	stopping = false;
+	running = true;
+	on_air = false;
+	accepting = false;
+	encoder_failed = false;
+	bytes = 0;
+	dropped = 0;
+	first_ts = last_index = -1;
+	set_state("Connecting...");
+	tx_thread = std::thread([this] { run(); });
+	phase_changed();
+	return true;
+}
+
+/* Called on the OBS video thread: pick the frames for our own frame rate */
+void DatvOutput::on_video(struct video_data *v)
+{
+	if (!accepting)
+		return;
+	const int64_t ts = (int64_t)v->timestamp;
+	if (first_ts < 0)
+		first_ts = ts;
+	/* The 1 ms keeps rounding from skipping a frame */
+	const int64_t index = (ts - first_ts + 1000000) * vcfg.fps / 1000000000;
+	if (index <= last_index)
+		return;
+	last_index = index;
+
+	{
+		std::lock_guard<std::mutex> g(q_lock);
+		if (queue.size() >= 8) { /* encoder too slow */
+			dropped++;
+			return;
+		}
+	}
+	AVFrame *f = av_frame_alloc();
+	f->format = venc->pix_fmt();
+	f->width = vcfg.width;
+	f->height = vcfg.height;
+	if (av_frame_get_buffer(f, 0) < 0) {
+		av_frame_free(&f);
+		return;
+	}
+	const bool nv12 = f->format == AV_PIX_FMT_NV12;
+	for (int p = 0; p < (nv12 ? 2 : 3); p++) {
+		const int h = p ? vcfg.height / 2 : vcfg.height;
+		const int w = p && !nv12 ? vcfg.width / 2 : vcfg.width;
+		for (int y = 0; y < h; y++)
+			memcpy(f->data[p] + (ptrdiff_t)y * f->linesize[p], v->data[p] + (size_t)y * v->linesize[p], w);
+	}
+	f->pts = index;
+	f->color_range = AVCOL_RANGE_MPEG;
+	f->colorspace = AVCOL_SPC_BT709;
+	f->color_primaries = AVCOL_PRI_BT709;
+	f->color_trc = AVCOL_TRC_BT709;
+	f->sample_aspect_ratio = {1, 1};
+	{
+		std::lock_guard<std::mutex> g(q_lock);
+		queue.push_back(f);
+	}
+	q_cv.notify_one();
+}
+
+void DatvOutput::on_audio(struct audio_data *a)
+{
+	if (!accepting)
+		return;
+	const float *planes[2] = {(const float *)a->data[0], (const float *)a->data[1]};
+	aenc.encode(planes, a->frames, (int64_t)a->timestamp,
+		    [this](const uint8_t *d, size_t n, int64_t pts) { mux->push_audio(d, n, pts); });
+}
+
+void DatvOutput::encode_loop()
+{
+	auto sink = [this](const uint8_t *d, size_t n, int64_t pts, int64_t dts, bool key) {
+		auto ns = [this](int64_t i) { return first_ts + i * 1000000000 / vcfg.fps; };
+		mux->push_video(d, n, ns(pts), ns(dts), key);
+	};
+	for (;;) {
+		AVFrame *f;
+		{
+			std::unique_lock<std::mutex> g(q_lock);
+			q_cv.wait(g, [this] { return !queue.empty() || !accepting; });
+			if (!accepting)
+				return;
+			f = queue.front();
+			queue.pop_front();
+		}
+		const bool ok = venc->encode(f, sink);
+		av_frame_free(&f);
+		if (!ok) {
+			encoder_failed = true;
+			return;
+		}
+	}
+}
+
+bool DatvOutput::time_up()
+{
+	return max_minutes > 0 && Clock::now() - started > std::chrono::minutes(max_minutes);
+}
+
+/* Not os_fopen: on Windows that FILE belongs to the C runtime of OBS, and
+ * writing to it with ours locks up. */
+static FILE *create_file(const std::string &name)
+{
+#ifdef _WIN32
+	int n = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
+	std::vector<wchar_t> w(n);
+	MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, w.data(), n);
+	return _wfopen(w.data(), L"wb");
+#else
+	return fopen(name.c_str(), "wb");
+#endif
+}
+
+/* ---- modulator path: Pluto or IQ file --------------------------------- */
+
+bool DatvOutput::run_modulator(std::string &err)
+{
+	/* An integer number of samples per symbol, fast enough for the AD936x
+	 * without its FIR filter (above 2.083 MS/s). */
+	int osr = 4;
+	while ((double)symbol_rate * osr < 2.2e6)
+		osr++;
+	const long long fs = (long long)symbol_rate * osr;
+	/* 25 ms blocks */
+	const size_t block = std::max<size_t>(4096, (size_t)(fs / 40 / 1024) * 1024);
+
+	PlutoTx pluto;
+	FILE *f = nullptr;
+	if (mode == "pluto") {
+		pluto_cfg.sample_rate = fs;
+		pluto_cfg.rf_bandwidth = std::max(200000LL, (long long)(symbol_rate * 1.5));
+		pluto_cfg.buffer_samples = block;
+		const bool opened = pluto.open(pluto_cfg, err);
+		if (!PlutoTx::library().empty())
+			plog(LOG_INFO, "Using %s", PlutoTx::library().c_str());
+		if (!opened)
+			return false;
+		plog(LOG_INFO, "Pluto at %s: %.6f MHz, %lld S/s (%d per symbol)", pluto.uri().c_str(),
+		     pluto_cfg.freq_hz / 1e6, fs, osr);
+		if (freq.converted)
+			plog(LOG_INFO, "On air at %.6f MHz through the up-converter%s", freq.air,
+			     freq.invert ? ", spectrum inverted to match" : "");
+	} else {
+		f = create_file(file);
+		if (!f) {
+			err = "Cannot write " + file;
+			return false;
+		}
+		plog(LOG_INFO, "Writing int16 IQ at %lld S/s to %s", fs, file.c_str());
+	}
+
+	dvbs2::Modulator mod(mod_cfg);
+	dvbs2::Interpolator shaper(osr, mod_cfg.rolloff_pct / 100.f);
+	std::vector<int16_t> iq;
+	std::vector<dvbs2::cf> mirrored;
+	size_t used = 0; /* int16 values already sent */
+	bool keyed = false, ok = true;
+	double current_gain = 0;
+	uint64_t blocks = 0;
+	const auto t0 = Clock::now();
+	started = t0;
+	set_state(mode == "pluto" ? "ON AIR" : "Writing IQ file");
+	if (f) {
+		on_air = true;
+		phase_changed();
+	}
+
+	while (!stopping && ok) {
+		if (time_up()) {
+			plog(LOG_INFO, "Transmit time limit reached");
+			err = "The transmit time limit was reached.";
+			ok = false;
+			break;
+		}
+		if (encoder_failed) {
+			err = "The video encoder failed.";
+			ok = false;
+			break;
+		}
+		while ((iq.size() - used) / 2 < block) {
+			if (used) {
+				iq.erase(iq.begin(), iq.begin() + (ptrdiff_t)used);
+				used = 0;
+			}
+			auto &sym = mod.next_frame([this](uint8_t *p) {
+				mux->next_packet(p, (int64_t)os_gettime_ns());
+				bytes += 188;
+			});
+			const dvbs2::cf *symbols = sym.data();
+			if (mode == "pluto" && freq.invert) { /* the converter mirrors it back */
+				mirrored.resize(sym.size());
+				for (size_t i = 0; i < sym.size(); i++)
+					mirrored[i] = std::conj(sym[i]);
+				symbols = mirrored.data();
+			}
+			shaper.process(symbols, sym.size(), IQ_RMS, iq);
+		}
+		if (f) {
+			ok = fwrite(&iq[used], 4, block, f) == block;
+			if (!ok)
+				err = "Disk full?";
+			wait_stop(t0 + std::chrono::microseconds((int64_t)(1e6 * (double)(blocks * block) / (double)fs)));
+		} else {
+			ok = pluto.write(&iq[used], block, err);
+			/* Only key up once valid signal has reached the DAC */
+			const double want = gain;
+			if (ok && !keyed && blocks >= 2) {
+				ok = pluto.key(want, err);
+				keyed = true;
+				on_air = true;
+				phase_changed();
+				current_gain = want;
+			} else if (keyed && want != current_gain) {
+				pluto.set_gain(want);
+				current_gain = want;
+			}
+		}
+		used += block * 2;
+		blocks++;
+	}
+	pluto.close(); /* RF off before anything else */
+	if (f)
+		fclose(f);
+	if (shaper.clipped())
+		plog(LOG_WARNING, "%llu samples clipped", (unsigned long long)shaper.clipped());
+	return ok;
+}
+
+/* ---- transport stream path: UDP or TS file ---------------------------- */
+
+#ifdef _WIN32
+typedef SOCKET socket_t;
+#define close_socket closesocket
+#else
+typedef int socket_t;
+#define INVALID_SOCKET (-1)
+#define close_socket ::close
+#endif
+
+bool DatvOutput::run_ts(std::string &err)
+{
+	socket_t sock = INVALID_SOCKET;
+	struct addrinfo *ai = nullptr;
+	FILE *f = nullptr;
+	const bool udp = mode == "udp";
+	if (udp) {
+#ifdef _WIN32
+		WSADATA wsa;
+		WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+		struct addrinfo hints = {};
+		hints.ai_socktype = SOCK_DGRAM;
+		if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &ai) || !ai) {
+			err = "Cannot resolve " + host;
+			return false;
+		}
+		sock = socket(ai->ai_family, SOCK_DGRAM, 0);
+		if (sock == INVALID_SOCKET) {
+			freeaddrinfo(ai);
+			err = "Cannot open a UDP socket";
+			return false;
+		}
+		plog(LOG_INFO, "Sending %.1f kbit/s TS to udp://%s:%d", rates.mux / 1e3, host.c_str(), port);
+	} else {
+		f = create_file(file);
+		if (!f) {
+			err = "Cannot write " + file;
+			return false;
+		}
+	}
+	const auto t0 = Clock::now();
+	started = t0;
+	set_state(udp ? "Sending to " + host : "Writing TS file");
+	on_air = true;
+	phase_changed();
+	uint8_t buf[7 * 188];
+	const double us = sizeof(buf) * 8 * 1e6 / rates.mux;
+	bool ok = true;
+	/* sendto fails now and then when a USB network link settles */
+	int failures = 0;
+	for (uint64_t n = 0; ok; n++) {
+		if (wait_stop(t0 + std::chrono::microseconds((int64_t)(us * (double)n))))
+			break;
+		if (time_up() || encoder_failed) {
+			err = encoder_failed ? "The video encoder failed." : "The transmit time limit was reached.";
+			ok = false;
+			break;
+		}
+		for (int i = 0; i < 7; i++)
+			mux->next_packet(buf + i * 188, (int64_t)os_gettime_ns());
+		bytes += sizeof(buf);
+		if (udp) {
+			const int r = (int)sendto(sock, (const char *)buf, sizeof(buf), 0, ai->ai_addr,
+						  (int)ai->ai_addrlen);
+			failures = r < 0 ? failures + 1 : 0;
+			if (failures > 100) {
+				err = "Cannot reach " + host;
+				ok = false;
+			}
+		} else if (fwrite(buf, sizeof(buf), 1, f) != 1) {
+			err = "Disk full?";
+			ok = false;
+		}
+	}
+	if (udp) {
+		close_socket(sock);
+		freeaddrinfo(ai);
+	} else {
+		fclose(f);
+	}
+	return ok;
+}
+
+/* ---- transmit thread -------------------------------------------------- */
+
+bool DatvOutput::transmit(std::string &err, int &code)
+{
+	code = OBS_OUTPUT_ERROR;
+	venc.reset(new VideoEncoder);
+	if (!venc->open(vcfg, err) || !aenc.open(channels, rates.audio, err))
+		return false;
+
+	TsMux::Config mc;
+	mc.service_name = callsign;
+	mc.provider = provider;
+	mc.h264 = vcfg.h264;
+	mc.ts_bitrate = rates.mux;
+	mc.audio_bitrate = rates.audio;
+	mc.audio_rate = AudioEncoder::sample_rate_for(rates.audio);
+	mc.delay_ms = delay_ms;
+	mux.reset(new TsMux(mc));
+
+	plog(LOG_INFO, "%s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
+	     dvbs2::find_modcod(mod_cfg.modcod)->name, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
+	     vcfg.width, vcfg.height, vcfg.fps, venc->codec_name(), rates.audio / 1000);
+
+	struct video_scale_info vi = {};
+	vi.format = venc->pix_fmt() == AV_PIX_FMT_NV12 ? VIDEO_FORMAT_NV12 : VIDEO_FORMAT_I420;
+	vi.width = (uint32_t)vcfg.width;
+	vi.height = (uint32_t)vcfg.height;
+	vi.range = VIDEO_RANGE_PARTIAL;
+	vi.colorspace = VIDEO_CS_709;
+	obs_output_set_video_conversion(output, &vi);
+	struct audio_convert_info ai = {};
+	ai.samples_per_sec = (uint32_t)AudioEncoder::sample_rate_for(rates.audio);
+	ai.format = AUDIO_FORMAT_FLOAT_PLANAR;
+	ai.speakers = channels == 2 ? SPEAKERS_STEREO : SPEAKERS_MONO;
+	obs_output_set_audio_conversion(output, &ai);
+
+	if (stopping)
+		return true;
+	accepting = true;
+	std::thread enc([this] { encode_loop(); });
+	bool ok = true;
+	if (!obs_output_begin_data_capture(output, OBS_OUTPUT_AV)) {
+		err = "OBS refused to start the output.";
+		ok = false;
+	} else {
+		ok = (mode == "pluto" || mode == "iqfile") ? run_modulator(err) : run_ts(err);
+	}
+	{
+		std::lock_guard<std::mutex> g(q_lock);
+		accepting = false;
+	}
+	q_cv.notify_all();
+	enc.join();
+	return ok;
+}
+
+void DatvOutput::run()
+{
+#ifdef _WIN32
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+	std::string err;
+	int code = OBS_OUTPUT_SUCCESS;
+	const bool ok = transmit(err, code);
+	if (mux) {
+		auto st = mux->stats();
+		plog(LOG_INFO, "Finished: %llu packets, %.1f%% null, %llu late and %llu dropped pictures, "
+			       "%llu frames skipped by the encoder",
+		     (unsigned long long)st.packets, st.packets ? 100.0 * st.null_packets / st.packets : 0.0,
+		     (unsigned long long)st.video_late, (unsigned long long)st.video_dropped,
+		     (unsigned long long)dropped.load());
+	}
+	running = false;
+	if (ok) {
+		set_state("Not transmitting");
+		obs_output_end_data_capture(output);
+	} else {
+		plog(LOG_ERROR, "%s", err.c_str());
+		set_state("Stopped: " + err);
+		obs_output_set_last_error(output, err.c_str());
+		obs_output_signal_stop(output, code);
+	}
+	phase_changed(!ok);
+}
+
+std::string DatvOutput::status()
+{
+	std::string s;
+	{
+		std::lock_guard<std::mutex> g(state_lock);
+		s = state.empty() ? "Not transmitting" : state;
+	}
+	if (accepting && mux) {
+		auto st = mux->stats();
+		char b[256];
+		const int sec = (int)std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started).count();
+		snprintf(b, sizeof(b),
+			 "\n%02d:%02d on, encoder %s, unused capacity %.0f%%\nLate pictures %llu, dropped %llu, "
+			 "encoder skips %llu",
+			 std::max(0, sec / 60), std::max(0, sec % 60), venc->codec_name(),
+			 st.packets ? 100.0 * st.null_packets / st.packets : 0.0, (unsigned long long)st.video_late,
+			 (unsigned long long)st.video_dropped, (unsigned long long)dropped.load());
+		s += b;
+	}
+	return s;
+}
+
+/* ---- registration ----------------------------------------------------- */
+
+void register_datv_output()
+{
+	struct obs_output_info i = {};
+	i.id = DATV_OUTPUT_ID;
+	i.flags = OBS_OUTPUT_AV;
+	i.get_name = [](void *) { return "DATV Tx (DVB-S2)"; };
+	i.create = [](obs_data_t *, obs_output_t *o) -> void * { return new DatvOutput(o); };
+	i.destroy = [](void *d) { delete (DatvOutput *)d; };
+	i.start = [](void *d) { return ((DatvOutput *)d)->start(); };
+	i.stop = [](void *d, uint64_t) { ((DatvOutput *)d)->stop(); };
+	i.raw_video = [](void *d, struct video_data *v) { ((DatvOutput *)d)->on_video(v); };
+	i.raw_audio = [](void *d, struct audio_data *a) { ((DatvOutput *)d)->on_audio(a); };
+	i.get_defaults = output_defaults;
+	i.get_total_bytes = [](void *d) { return ((DatvOutput *)d)->bytes.load(); };
+	i.get_dropped_frames = [](void *d) { return (int)((DatvOutput *)d)->dropped.load(); };
+	obs_register_output(&i);
+}
+
+void output_set_gain(obs_output_t *output, double db)
+{
+	if (auto *d = (DatvOutput *)obs_obj_get_data(output))
+		d->gain = db;
+}
+
+bool output_running(obs_output_t *output)
+{
+	auto *d = (DatvOutput *)obs_obj_get_data(output);
+	return d && d->is_running();
+}
+
+Phase output_phase(obs_output_t *output)
+{
+	auto *d = (DatvOutput *)obs_obj_get_data(output);
+	return d ? d->phase() : Phase::Idle;
+}
+
+void output_stop(obs_output_t *output)
+{
+	/* obs_output_stop ignores outputs that are still connecting, and
+	 * obs_output_force_stop on an idle output makes its destruction hang. */
+	if (obs_output_active(output))
+		obs_output_stop(output);
+	else if (auto *d = (DatvOutput *)obs_obj_get_data(output))
+		d->stop();
+}
+
+std::string output_status(obs_output_t *output)
+{
+	auto *d = (DatvOutput *)obs_obj_get_data(output);
+	return d ? d->status() : "";
+}
