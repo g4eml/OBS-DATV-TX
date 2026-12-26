@@ -83,11 +83,12 @@ README status line, and update "What has been tested" in the README honestly.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.4.1
+## State at 0.5.0
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
-H.264 also confirmed. Not yet confirmed on hardware: audio below 24 kbit/s,
+H.264 also confirmed. The separate modulation and FEC settings (0.5.0) work on
+the Pluto; which modes were tried is not recorded. Not yet confirmed on hardware: audio below 24 kbit/s,
 up-converter setting, PTT on GPO0, F5OEO UDP
 mode, libiio 1.x, runs of many hours.
 
