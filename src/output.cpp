@@ -448,10 +448,13 @@ static FILE *create_file(const std::string &name)
 bool DatvOutput::run_modulator(std::string &err)
 {
 	/* An integer number of samples per symbol, fast enough for the AD936x
-	 * without its FIR filter (above 2.083 MS/s). */
+	 * without its FIR filter (above 2.083 MS/s). USB to the Pluto keeps up with
+	 * 4 MS/s; at 6 MS/s the signal had gaps. */
 	int osr = 4;
 	while ((double)symbol_rate * osr < 2.2e6)
 		osr++;
+	while (osr > 2 && (double)symbol_rate * osr > 4.1e6)
+		osr--;
 	const long long fs = (long long)symbol_rate * osr;
 	/* 25 ms blocks */
 	const size_t block = std::max<size_t>(4096, (size_t)(fs / 40 / 1024) * 1024);

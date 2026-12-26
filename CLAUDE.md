@@ -21,7 +21,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
 write -89.75. Late or skipped pictures on a slow machine are only the software
 encoder running out of CPU. Samples per symbol: smallest integer >= 4 that gives
-at least 2.2 MS/s (333 kS/s -> 7, 500 -> 5, 1000 -> 4).
+at least 2.2 MS/s (333 kS/s -> 7, 500 -> 5, 1000 -> 4), but 2 for 1500 and 2000.
 
 For a release, change the version in `src/output.h`, `CMakeLists.txt` and the
 README status line, and update "What has been tested" in the README honestly.
@@ -79,19 +79,31 @@ README status line, and update "What has been tested" in the README honestly.
 - FFmpeg's AAC encoder overshoots its target by up to 60 % at low rates; the
   "fast" coder stays closer. AAC frames are grouped by `plan_audio()` so that the
   padding to whole packets does not waste the channel.
+- USB 2 does not carry 6 or 8 MS/s to the Pluto: the signal pulses and nothing in
+  libiio reports it. Stay at or below 4 MS/s, which is proven. The emulator does
+  not show this.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
   provides one and logs the commands.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.6.0
+## State at 0.6.1
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
-H.264 also confirmed. The separate modulation and FEC settings (0.5.0) work on
-the Pluto, and so does DVB-S (0.6.0); which modes were tried is not recorded. Not yet confirmed on hardware: audio below 24 kbit/s,
-up-converter setting, PTT on GPO0, F5OEO UDP
-mode, libiio 1.x, runs of many hours.
+H.264 also confirmed.
+
+Version 0.6.0, by the user on 437 MHz into a Ryde (OBS 33, Pluto firmware 0.40,
+libiio 0.26, Intel encoder, dummy load): start, stop and PTT, all 22 modes of
+DVB-S2 and DVB-S, pilots, short frames, roll-offs, H.264 and H.265, audio from
+8 kbit/s, and 2 hours at 333 kS/s DVB-S2 without a late or dropped picture.
+Symbol rates 125 to 1000 kS/s work, except DVB-S at 125, which the Ryde did not
+lock to (leandvb decodes it; cause not known). 1500 and 2000 failed in 0.6.0 at
+6 and 8 MS/s. With 2 samples per symbol (0.6.1) both work on the Pluto, and the
+user saw no images on a spectrum analyser.
+
+Not yet confirmed on hardware: up-converter setting, F5OEO UDP mode, libiio 1.x,
+runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

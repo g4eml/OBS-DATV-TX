@@ -4,7 +4,7 @@ Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
 sound, in DVB-S2 or DVB-S to an ADALM-Pluto. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
-**Status: 0.6.0, early version.** It has been used with a real Pluto on Windows.
+**Status: 0.6.1, early version.** It has been used with a real Pluto on Windows.
 Try your own set-up into a dummy load or attenuator first. See "What has been
 tested".
 
@@ -131,15 +131,20 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - On the air by a user: Windows, OBS 33.0.2, a real Pluto and libiio 0.x on
   437 MHz into a Ryde receiver, at 333, 500 and 1000 kS/s without dropouts.
   H.264 was also confirmed on the air.
-- The separate modulation and FEC settings of 0.5.0: reported working with a real
-  Pluto. The modes and symbol rates used were not recorded.
+- Version 0.6.0, by the same user: OBS 33, a Pluto with firmware 0.40, libiio 0.26
+  and an Intel encoder, on 437 MHz into a dummy load and a Ryde receiver. All
+  DVB-S2 and DVB-S modes, H.264 and H.265, audio from 8 kbit/s, PTT, start and
+  stop, and a 2 hour run at 333 kS/s without a late or dropped picture.
+- Symbol rates in that test: 125 to 1000 kS/s worked, except DVB-S at 125 kS/s,
+  which the Ryde did not lock to. 1500 and 2000 kS/s did not work: more samples
+  than USB could carry. Version 0.6.1 sends half as many, and the same user
+  confirmed that both rates work, with no unwanted images on a spectrum analyser.
 - All 17 QPSK and 8PSK modes with normal frames, and 14 modes with short frames,
   decoded without errors by an independent receiver (leandvb). Short-frame 2/5
   could not be checked that way because leandvb has an error in that table.
   Its table here matches a third implementation.
 - DVB-S: all five FEC values decoded without errors by leandvb, and the complete
-  chain on Linux to the emulated Pluto. Also reported working with a real Pluto
-  (0.6.0); the FEC, symbol rate and receiver used were not recorded.
+  chain on Linux to the emulated Pluto.
 - The complete chain on Linux in OBS 30: OBS to an emulated Pluto (Analog
   Devices iio-emu), and the received samples demodulated without packet loss.
 - Transport stream timing, audio to picture offset (15 ms), start and stop,
@@ -157,9 +162,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - The Controls panel button: in OBS 30 on Linux, and its code with the Windows Qt
   libraries of OBS 33.0.3 under Wine, but not in the complete Windows OBS.
 
-Not tested: a real up-converter, H.264 with graphics card encoders, audio below 24 kbit/s
-on a real receiver, libiio 1.x with a real Pluto or over USB, the PTT pin, F5OEO
-firmware, runs of many hours, macOS.
+Not tested: a real up-converter, libiio 1.x with a real Pluto or over USB, F5OEO
+firmware, runs longer than 2 hours, macOS.
 
 ## Developing
 

@@ -12,7 +12,7 @@ def up(a,b,log):
             if l[:5] in(b'WRITE',b'OPEN ',b'CLOSE') and len(l)<120: log.write('%.3f %s\n'%(time.time(),l.decode('latin1')));log.flush()
             elif len(l)<24 and l and all(32<=c<127 or c in(0,10) for c in l): log.write('        = %s\n'%l.decode('latin1').strip('\0\n'))
         if len(d)>2000:
-            now=time.time()
+            now=time.monotonic() # the wall clock jumps in WSL
             if t0 is None: t0=now-0;n=-RATE*0.2
             n+=len(d)
             w=t0+n/RATE-now
