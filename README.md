@@ -12,9 +12,7 @@ You need an amateur licence that covers the frequency you use.
 
 ## Install on Windows (OBS 33.x, 64-bit)
 
-1. Close OBS. **If you have version 0.1.x, which was called `pluto-datv`, delete
-   the folder `C:\ProgramData\obs-studio\plugins\pluto-datv`.** Its settings and
-   hotkeys are taken over the first time the new version runs.
+1. Close OBS.
 2. Copy the `datv-tx` folder from the zip into
    `C:\ProgramData\obs-studio\plugins\` (create `plugins` if needed). You should
    end up with
