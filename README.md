@@ -242,10 +242,9 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - Version 0.9.1 in Windows OBS, by the same user, with the F5OEO firmware: 333 and
   4000 kS/s work. The FEC settings that the plugin warns about at 4000 kS/s did not
   decode.
-- Version 1.0.0, status that updates itself: in OBS 30 on Linux with the emulated
-  Pluto, and its code with the Windows Qt libraries of OBS 33, but not in the
-  complete Windows OBS. Level changes typed on the air: on the emulated Pluto and
-  the simulated F5OEO firmware only.
+- Version 1.0.0: works in Windows OBS, reported by the same user. In detail, the status
+  that updates itself and level changes typed on the air were tested in OBS 30 on Linux
+  with the emulated Pluto and the simulated F5OEO firmware.
 
 Not tested: 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
 up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO

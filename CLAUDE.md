@@ -173,6 +173,8 @@ Version 0.9.3: typed level fixed (`level()`), and the F5OEO stream rate is fixed
 of the channel (`F5OEO_SHARE`), no longer a setting. Emulator and simulator only.
 
 Version 1.0.0 is 0.9.3 with the Pluto address and UDP port directly below "Send to".
+The user reports 1.0.0 "tested working OK on Windows OBS", without saying which firmware,
+rates or functions.
 
 Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
