@@ -18,6 +18,7 @@
 
 #include "f5oeo.h"
 #include "output.h"
+#include "status_label.h"
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 
@@ -497,7 +498,7 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	show(S_FREQ, (pluto || udp) && ch <= 0);
 	show(S_LO, (pluto || udp) && strcmp(obs_data_get_string(s, S_UPCONV), "none") != 0);
 	obs_property_set_description(obs_properties_get(p, "frequencies"), freq_text(s).c_str());
-	for (const char *n : {S_HOST, S_PORT, S_UDPPCT, "store_call", "udp_note"})
+	for (const char *n : {S_HOST, S_PORT, "store_call", "udp_note"})
 		show(n, udp);
 	show(S_FILE, mode == "tsfile" || mode == "iqfile");
 	show(S_STEREO, obs_data_get_int(s, S_ARATE) >= 24);
@@ -543,10 +544,49 @@ static const char *toggle_label()
 	return output && output_running(output) ? "STOP TRANSMITTING" : "Start transmitting";
 }
 
+/* The window finds itself by this label, see status_label.cpp */
+#define SYMBOL_RATE_LABEL "Symbol rate"
+#define STATUS_SECONDS 2.0f
+
+/* A button's answer stays in place of the status for a while */
+static uint64_t message_until = 0; /* UI thread only */
+
+static void show_message(obs_properties_t *p, const char *text)
+{
+	obs_property_set_description(obs_properties_get(p, "status"), text);
+	message_until = os_gettime_ns() + 10000000000ULL;
+}
+
+/* Keeps the status in an open window up to date. Rebuilding the window for that
+ * would interrupt typing and close open lists, so only the text is changed. */
+static void update_status(void *)
+{
+	static std::string last;
+	if (closing || !output || os_gettime_ns() < message_until)
+		return;
+	const std::string now = status_text();
+	/* Off the air nothing changes, and an answer may stay until something does */
+	if (now == last && !output_running(output))
+		return;
+	last = now;
+	status_label_set(SYMBOL_RATE_LABEL, now.c_str());
+}
+
+static void on_tick(void *, float seconds)
+{
+	static float elapsed = 0;
+	if ((elapsed += seconds) < STATUS_SECONDS)
+		return;
+	elapsed = 0;
+	if (!closing)
+		obs_queue_task(OBS_TASK_UI, update_status, nullptr, false);
+}
+
 /* Button handlers must not rebuild the window themselves (that would delete
  * the button being clicked). Returning true makes OBS redraw it afterwards. */
 static bool show_status(obs_properties_t *p)
 {
+	message_until = 0;
 	if (output)
 		obs_property_set_description(obs_properties_get(p, "status"), status_text().c_str());
 	obs_property_set_description(obs_properties_get(p, "toggle"), toggle_label());
@@ -559,6 +599,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_t *o;
 	const bool active = output && output_running(output);
 
+	message_until = 0;
 	obs_properties_add_text(p, "status", status_text().c_str(), OBS_TEXT_INFO);
 	obs_properties_add_button2(
 		p, "toggle", toggle_label(),
@@ -567,8 +608,7 @@ static obs_properties_t *control_properties(void *data)
 				tx_stop();
 			} else if (!is_current(d)) {
 				/* What it shows is not what would be transmitted */
-				obs_property_set_description(obs_properties_get(props, "status"),
-							     "This window belongs to another profile. Close it and open it again.");
+				show_message(props, "This window belongs to another profile. Close it and open it again.");
 				return true;
 			} else {
 				tx_start();
@@ -576,9 +616,6 @@ static obs_properties_t *control_properties(void *data)
 			return show_status(props);
 		},
 		data);
-	obs_properties_add_button2(
-		p, "refresh", "Refresh status",
-		[](obs_properties_t *props, obs_property_t *, void *) { return show_status(props); }, nullptr);
 
 	/* Station */
 	o = obs_properties_add_text(p, S_CALL, "Callsign (service name)", OBS_TEXT_DEFAULT);
@@ -595,7 +632,7 @@ static obs_properties_t *control_properties(void *data)
 				text = F5oeoTx::store_callsign(obs_data_get_string(s, S_HOST), obs_data_get_string(s, S_CALL));
 				obs_data_release(s);
 			}
-			obs_property_set_description(obs_properties_get(props, "status"), text.c_str());
+			show_message(props, text.c_str());
 			return true;
 		},
 		data);
@@ -610,8 +647,11 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
 	obs_property_set_modified_callback(o, on_change);
 
+	/* Where to send, directly below "Send to" for both firmwares */
 	obs_properties_add_text(p, S_URI, "Pluto address (auto, usb:, ip:192.168.2.1)", OBS_TEXT_DEFAULT);
-	o = obs_properties_add_list(p, S_CHANNEL, "Channel (MHz)", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
+	obs_properties_add_text(p, S_HOST, "Pluto IP address", OBS_TEXT_DEFAULT);
+	obs_properties_add_int(p, S_PORT, "UDP port", 1, 65535, 1);
+	o = obs_properties_add_list(p, S_CHANNEL, "QO-100 Channel", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
 	for (auto &c : channels)
 		obs_property_list_add_float(o, c.label, c.uplink);
 	obs_property_set_modified_callback(o, on_change);
@@ -629,21 +669,14 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_text(p, "frequencies", "", OBS_TEXT_INFO);
 	o = obs_properties_add_float_slider(p, S_GAIN, "Output level (0 = maximum)", -89, 0, 0.5);
 	obs_property_float_set_suffix(o, " dB");
-	obs_property_set_long_description(o, "Can be changed while transmitting");
+	obs_property_set_long_description(o, "Can be changed while transmitting. More power follows after a second, less at once");
 	obs_properties_add_bool(p, S_PTT, "Drive GPO0 high while transmitting (PTT)");
 
-	obs_properties_add_text(p, S_HOST, "Pluto IP address", OBS_TEXT_DEFAULT);
-	obs_properties_add_int(p, S_PORT, "UDP port", 1, 65535, 1);
-	o = obs_properties_add_int(p, S_UDPPCT, "Stream rate, share of the channel", 50, 100, 1);
-	obs_property_int_set_suffix(o, " %");
-	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, "udp_note",
 				"The plugin sets everything in the Pluto when it starts. The firmware sends the callsign stored "
 				"in the Pluto and its own provider name. PTT on GPO0 always follows the transmitter.",
 				OBS_TEXT_INFO);
 	obs_properties_add_path(p, S_FILE, "File", OBS_PATH_FILE_SAVE, nullptr, nullptr);
-	o = obs_properties_add_int(p, S_MAXTIME, "Stop automatically after (0 = never)", 0, 600, 1);
-	obs_property_int_set_suffix(o, " min");
 
 	/* Modulation */
 	o = obs_properties_add_list(p, S_STANDARD, "Standard", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
@@ -651,7 +684,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_list_add_string(o, "DVB-S (older receivers)", "DVB-S");
 	obs_property_set_modified_callback(o, on_modulation);
 	obs_properties_add_text(p, "dvbs_note", "DVB-S always uses QPSK and roll-off 0.35.", OBS_TEXT_INFO);
-	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	o = obs_properties_add_list(p, S_SR, SYMBOL_RATE_LABEL, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
 	obs_property_list_add_int(o, "4000 kS/s (experimental)", 4000);
@@ -709,8 +742,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "A longer delay lets the encoder spend more bits on difficult pictures");
 
 	if (active)
-		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, S_UDPPCT, "store_call",
-				      S_FILE, S_MAXTIME, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
+		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
+				      S_FILE, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);
 	return p;
@@ -749,6 +782,7 @@ static void register_control()
 static void shutdown()
 {
 	closing = true;
+	obs_remove_tick_callback(on_tick, nullptr);
 	if (output) {
 		signal_handler_t *sh = obs_output_get_signal_handler(output);
 		signal_handler_disconnect(sh, "start", on_output_signal, nullptr);
@@ -806,6 +840,7 @@ static void on_frontend_event(enum obs_frontend_event e, void *)
 		output_phase_changed = on_phase;
 		if (controls_button_create(on_button))
 			update_button();
+		obs_add_tick_callback(on_tick, nullptr);
 		/* Used by the automated test only */
 		if (getenv("DATV_TX_AUTOSTART"))
 			tx_start();

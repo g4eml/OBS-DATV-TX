@@ -75,7 +75,8 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
    frequency if you know it, to 1 Hz.
 4. Press **Start transmitting**.
 
-The output level starts at -30 dB and can be changed while transmitting. Start
+The output level starts at -30 dB and can be changed while transmitting: less power
+at once, more power when the value has not changed for a second. Start
 low and raise it while you watch the spectrum. On QO-100, QPSK signals should
 stay at least 1 dB below the beacon's power density.
 
@@ -174,7 +175,8 @@ voltage logic signal and needs a transistor or optocoupler.
 
 ## If something goes wrong
 
-The top of the window shows the reason for the last stop. More detail is in the
+The top of the window shows the status, updated every 2 seconds, and the reason for
+the last stop. More detail is in the
 OBS log (Help > Log Files), on lines that contain `datv-tx`.
 
 | Symptom | Try |
@@ -185,7 +187,6 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
 | "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
-| F5OEO PlutoDVB2 firmware breaks up | Lower "Stream rate, share of the channel" |
 
 ## What has been tested
 
@@ -241,6 +242,10 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - Version 0.9.1 in Windows OBS, by the same user, with the F5OEO firmware: 333 and
   4000 kS/s work. The FEC settings that the plugin warns about at 4000 kS/s did not
   decode.
+- Version 1.0.0, status that updates itself: in OBS 30 on Linux with the emulated
+  Pluto, and its code with the Windows Qt libraries of OBS 33, but not in the
+  complete Windows OBS. Level changes typed on the air: on the emulated Pluto and
+  the simulated F5OEO firmware only.
 
 Not tested: 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
 up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO

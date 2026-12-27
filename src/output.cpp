@@ -43,6 +43,11 @@ static void phase_changed(bool failed = false)
 
 static const float IQ_RMS = 0.35f; /* leaves room for the peaks of the shaped signal */
 
+/* F5OEO firmware: our part of the channel, the firmware fills the rest with null
+ * packets. The clocks of the PC and the Pluto differ, so near 100 % its queue
+ * would grow until the picture breaks up. */
+static const double F5OEO_SHARE = 0.9;
+
 void output_defaults(obs_data_t *s)
 {
 	obs_data_set_default_string(s, S_CALL, "");
@@ -55,7 +60,6 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_double(s, S_LO, 0);
 	obs_data_set_default_double(s, S_GAIN, -30);
 	obs_data_set_default_bool(s, S_PTT, false);
-	obs_data_set_default_int(s, S_MAXTIME, 0);
 	obs_data_set_default_int(s, S_SR, 333);
 	obs_data_set_default_string(s, S_STANDARD, "DVB-S2");
 	obs_data_set_default_string(s, S_MODULATION, "QPSK");
@@ -76,7 +80,6 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_int(s, S_DELAY, 1000);
 	obs_data_set_default_string(s, S_HOST, "192.168.2.1");
 	obs_data_set_default_int(s, S_PORT, 8282);
-	obs_data_set_default_int(s, S_UDPPCT, 90);
 }
 
 static bool is_dvbs(obs_data_t *s)
@@ -118,7 +121,7 @@ RatePlan plan_rates(obs_data_t *s)
 	if (!strcmp(obs_data_get_string(s, S_MODE), "udp")) {
 		if (!is_dvbs(s))
 			p.rolloff_pct = 20; /* the firmware's own filter */
-		p.mux *= obs_data_get_int(s, S_UDPPCT) / 100.0;
+		p.mux *= F5OEO_SHARE;
 	}
 	p.audio = (int)obs_data_get_int(s, S_ARATE) * 1000;
 	const int fit = auto_video_bitrate(p.mux, p.audio, AudioEncoder::sample_rate_for(p.audio), (double)obs_data_get_int(s, S_FPS));
@@ -211,7 +214,14 @@ public:
 	std::string status();
 	bool is_running() const { return running; }
 	Phase phase() const { return !running ? Phase::Idle : stopping ? Phase::Stopping : on_air ? Phase::OnAir : Phase::Connecting; }
-	std::atomic<double> gain{-90};
+	/* Any thread: the level the user asks for */
+	void set_gain(double db)
+	{
+		if (db == gain)
+			return;
+		gain_changed = Clock::now(); /* before gain, see level() */
+		gain = db;
+	}
 	std::atomic<uint64_t> bytes{0};
 	std::atomic<uint64_t> dropped{0};
 
@@ -221,7 +231,6 @@ private:
 	bool run_modulator(std::string &err);
 	bool run_ts(std::string &err);
 	void encode_loop();
-	bool time_up();
 	void clear_queue()
 	{
 		std::lock_guard<std::mutex> g(q_lock);
@@ -248,13 +257,17 @@ private:
 	std::condition_variable wait_cv;
 	std::string state;
 	Clock::time_point started{};
+	std::atomic<double> gain{-90};
+	std::atomic<Clock::time_point> gain_changed{Clock::time_point{}};
+	double settled_gain = -90; /* transmit thread */
+	double level();
 
 	/* settings for this run */
 	std::string mode, host, file, callsign, provider, warning;
 	bool use_dvbs = false;
 	dvbs2::Config mod_cfg;             /* DVB-S2 */
 	const dvbs::Fec *dvbs_fec = nullptr; /* DVB-S */
-	int symbol_rate = 0, port = 0, max_minutes = 0;
+	int symbol_rate = 0, port = 0;
 	PlutoTx::Config pluto_cfg;
 	F5oeoTx::Config f5oeo_cfg;
 	std::unique_ptr<F5oeoTx> f5oeo;
@@ -297,13 +310,12 @@ bool DatvOutput::start()
 	host = obs_data_get_string(s, S_HOST);
 	file = obs_data_get_string(s, S_FILE);
 	port = (int)obs_data_get_int(s, S_PORT);
-	max_minutes = (int)obs_data_get_int(s, S_MAXTIME);
 	symbol_rate = (int)obs_data_get_int(s, S_SR) * 1000;
 	use_dvbs = is_dvbs(s);
 	mod_cfg = modulation(s);
 	dvbs_fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
 	rates = plan_rates(s);
-	gain = obs_data_get_double(s, S_GAIN);
+	settled_gain = gain = obs_data_get_double(s, S_GAIN);
 	warning = firmware_warning(s);
 	delay_ms = (int)obs_data_get_int(s, S_DELAY);
 	channels = obs_data_get_bool(s, S_STEREO) && rates.audio >= 24000 ? 2 : 1;
@@ -482,9 +494,14 @@ void DatvOutput::encode_loop()
 	}
 }
 
-bool DatvOutput::time_up()
+/* The level to transmit now. Typing "-25" passes through -2 dB, so more power has
+ * to wait until the value has not changed for a second. Less power never waits. */
+double DatvOutput::level()
 {
-	return max_minutes > 0 && Clock::now() - started > std::chrono::minutes(max_minutes);
+	const double want = gain;
+	if (want <= settled_gain || Clock::now() - gain_changed.load() >= std::chrono::seconds(1))
+		settled_gain = want;
+	return settled_gain;
 }
 
 /* Not os_fopen: on Windows that FILE belongs to the C runtime of OBS, and
@@ -597,12 +614,6 @@ bool DatvOutput::run_modulator(std::string &err)
 	std::future<void> pending;
 
 	while (!stopping && ok) {
-		if (time_up()) {
-			plog(LOG_INFO, "Transmit time limit reached");
-			err = "The transmit time limit was reached.";
-			ok = false;
-			break;
-		}
 		if (encoder_failed) {
 			err = "The video encoder failed.";
 			ok = false;
@@ -626,7 +637,7 @@ bool DatvOutput::run_modulator(std::string &err)
 		} else {
 			ok = pluto.write(current.data(), block, err);
 			/* Only key up once valid signal has reached the DAC */
-			const double want = gain;
+			const double want = level();
 			if (ok && !keyed && blocks >= 2) {
 				ok = pluto.key(want, err);
 				keyed = true;
@@ -704,7 +715,7 @@ bool DatvOutput::run_ts(std::string &err)
 	 * That waits for answers, so it has its own thread. */
 	std::string key_err;
 	std::future<bool> keying;
-	double current_gain = gain;
+	double current_gain = 0;
 	auto next_check = t0 + std::chrono::milliseconds(800);
 	uint8_t buf[7 * 188];
 	const double us = sizeof(buf) * 8 * 1e6 / rates.mux;
@@ -714,8 +725,8 @@ bool DatvOutput::run_ts(std::string &err)
 	for (uint64_t n = 0; ok; n++) {
 		if (wait_stop(t0 + std::chrono::microseconds((int64_t)(us * (double)n))))
 			break;
-		if (time_up() || encoder_failed) {
-			err = encoder_failed ? "The video encoder failed." : "The transmit time limit was reached.";
+		if (encoder_failed) {
+			err = "The video encoder failed.";
 			ok = false;
 			break;
 		}
@@ -726,13 +737,13 @@ bool DatvOutput::run_ts(std::string &err)
 					ok = false;
 					break;
 				}
-				const double want = gain;
+				const double want = level();
 				if (want != current_gain) {
 					f5oeo->set_gain(want);
 					current_gain = want;
 				}
 			} else if (!keying.valid()) {
-				current_gain = gain;
+				current_gain = level();
 				keying = std::async(std::launch::async,
 						    [&, want = current_gain] { return f5oeo->key(want, key_err); });
 			} else if (keying.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -904,7 +915,7 @@ std::string DatvOutput::status()
 		std::lock_guard<std::mutex> g(state_lock);
 		s = state.empty() ? "Not transmitting" : state;
 	}
-	if (accepting && mux) {
+	if (accepting && on_air && mux) { /* on_air: "started" is set */
 		auto st = mux->stats();
 		char b[256];
 		const int sec = (int)std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started).count();
@@ -942,7 +953,7 @@ void register_datv_output()
 void output_set_gain(obs_output_t *output, double db)
 {
 	if (auto *d = (DatvOutput *)obs_obj_get_data(output))
-		d->gain = db;
+		d->set_gain(db);
 }
 
 bool output_running(obs_output_t *output)

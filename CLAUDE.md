@@ -43,6 +43,7 @@ and update "What has been tested" in the README honestly.
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
 | `src/controls_button.cpp` | Button in the OBS Controls panel |
+| `src/status_label.cpp` | Updates the status text in an open settings window |
 
 ## Transmitter rules
 
@@ -53,13 +54,16 @@ and update "What has been tested" in the README honestly.
   will on the connection mutes the Pluto if we vanish: never connect without it.
 - On stop: attenuator first, then PTT off, then LO power-down, then disconnect.
 - A callsign is required (sent as the service name). Default level is -30 dB.
+- Typing "-25" passes through -2 dB: `level()` lets a rise wait until the value has
+  been still for a second. A reduction is immediate. Never bypass it.
 - Channel and "Other frequency" always mean the on-air frequency. The Pluto
   frequency is derived in `plan_frequency()`.
 
 ## Things that were learned the hard way
 
 - **Windows is built with MinGW.** OBS and FFmpeg have C interfaces, so that
-  works, but Qt does not: `controls_button.cpp` looks up MSVC-mangled Qt names.
+  works, but Qt does not: `controls_button.cpp` and `status_label.cpp` look up
+  MSVC-mangled Qt names.
   Do not link Qt. The settings window is OBS's own properties dialog on a hidden
   private source for the same reason.
 - FFmpeg structures are tied to the major version. OBS 33 has avcodec-62. A new
@@ -86,6 +90,11 @@ and update "What has been tested" in the README honestly.
   profiles. Do not take OBS's hotkey lock while holding `control_lock`.
 - Property button callbacks must not trigger a rebuild of the window; that
   deletes the button being clicked. Change the properties and return true.
+- `obs_source_update_properties()` rebuilds the window, which interrupts typing and
+  closes open lists: never call it on a timer. `status_label.cpp` changes only the
+  text, and knows our window by its "Symbol rate" label. The status must stay the
+  first label. Its Windows code can be run from WSL as a small MinGW program placed
+  next to the Qt DLLs in deps/obs-win/bin/64bit.
 - libiio 1.0 for Windows installs a `libiio.dll` "compatibility layer" whose 0.x
   functions are not exported. `pluto.cpp` then uses `libiio1.dll` directly.
 - OBS 33 loads plugins from
@@ -126,7 +135,7 @@ and update "What has been tested" in the README honestly.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.9.1
+## State at 1.0.0
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
@@ -156,6 +165,14 @@ dummy load, Linux OBS), recorded with its own receiver and decoded by leandvb: D
 333 and 4000 kS/s, DVB-S 1000 kS/s, and OBS killed on the air. The user confirmed
 storing the callsign, and 333 and 4000 kS/s with 0.9.1 in Windows OBS. The FEC
 settings with a warning at 4000 failed to decode there too; they stay selectable.
+
+Version 0.9.2: the status updates itself, "Stop automatically" and "Refresh status"
+are gone. Emulator only so far; the label code also ran with the Windows Qt of OBS 33.
+
+Version 0.9.3: typed level fixed (`level()`), and the F5OEO stream rate is fixed at 90 %
+of the channel (`F5OEO_SHARE`), no longer a setting. Emulator and simulator only.
+
+Version 1.0.0 is 0.9.3 with the Pluto address and UDP port directly below "Send to".
 
 Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.

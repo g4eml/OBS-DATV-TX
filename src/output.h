@@ -4,7 +4,7 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "0.9.1"
+#define VERSION "1.0.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
@@ -19,7 +19,6 @@
 #define S_LO "upconverter_lo_mhz"
 #define S_GAIN "gain_db"
 #define S_PTT "gpo0_ptt"
-#define S_MAXTIME "max_minutes"
 #define S_SR "symbol_rate_ks"
 #define S_STANDARD "standard"     /* DVB-S2, DVB-S (QPSK, roll-off 0.35) */
 #define S_MODULATION "modulation" /* QPSK, 8PSK */
@@ -41,7 +40,6 @@
 #define S_DELAY "delay_ms"
 #define S_HOST "udp_host"
 #define S_PORT "udp_port"
-#define S_UDPPCT "udp_percent"
 #define S_FILE "file"
 
 void register_datv_output();
