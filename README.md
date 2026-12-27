@@ -60,10 +60,9 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
    second text that receivers show, "Amateur TV" unless you change it.
 2. Choose where to send:
    - **Pluto, standard firmware**: the plugin does the modulation itself. All settings are controlled from the OBS Plugin.
-   - **Pluto, F5OEO Tezuka firmware**: the plugin sends a transport stream to UDP
-     port 8282 and the Pluto modulates it. You will need to set frequency, power, standard,
-     modulation and PTT on the Pluto's web page, and the same standard and
-     modulation in the plugin. This is not as convenient as using the standard firmware.
+   - **Pluto, F5OEO PlutoDVB2 firmware**: the plugin sends a transport stream to UDP
+     port 8282 and the Pluto modulates it. All settings are controlled from the OBS Plugin.
+     See "F5OEO PlutoDVB2 firmware" below.
      Old versions of the F5OEO firmware that only accept RTMP do not work.
    - **Test: transport stream file**: no radio. Play the result in VLC.
 3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
@@ -96,7 +95,8 @@ leave more room for video but need a stronger signal. If you change the
 standard or modulation and it does not have the chosen FEC, the nearest lower one
 is selected, or the lowest if there is none. 9/10 needs normal frames.
 
-**4000 kS/s is experimental** and has not been tried on a real radio. It is about
+**4000 kS/s is experimental.** It has been used with the F5OEO PlutoDVB2 firmware,
+but not with the standard firmware on a real radio. It is about
 4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
 standard firmware. There are two ways:
 - **A Pluto on wired gigabit Ethernet**, such as a Pluto+, with firmware that
@@ -106,7 +106,30 @@ standard firmware. There are two ways:
   Mbit/s without interruption. Lost samples are not reported, so check the signal
   on a receiver or spectrum analyser. If the network fails while on the air, the
   plugin cannot switch the transmitter off.
-- **F5OEO Tezuka firmware**, if it accepts this rate. Set the same rate on its web page.
+- **F5OEO PlutoDVB2 firmware**. Its documentation gives 4000 kS/s as the highest
+  DVB-S2 rate. USB is fast enough for it, because the Pluto does the modulation.
+
+**F5OEO PlutoDVB2 firmware** is at github.com/F5OEO/plutosdr-fw, with versions for
+the Pluto and Pluto+. The plugin controls it completely, by MQTT commands to the
+Pluto: frequency, level, symbol rate, modulation, transmitter and PTT. Tested with
+version 0.5.16.7 on a Pluto+. Start with a dummy load.
+- Enter the Pluto's IP address, 192.168.2.1 over USB. libiio is not needed.
+- The firmware sends the callsign that is stored in the Pluto, not the one in the
+  plugin, so both must be the same. Press **Store callsign in the Pluto** once. The
+  Pluto restarts. Only the first word of the callsign is used. The provider name is
+  the firmware's own.
+- GPO0 (PTT) always follows the transmitter.
+- The DVB-S2 roll-off is always 0.20. An up-converter with its LO above the output
+  cannot be used, because the firmware cannot invert the spectrum.
+- Starting takes about 9 seconds. The plugin waits until the Pluto has confirmed
+  every setting, and does not transmit if one is missing. The first DVB-S2 start
+  after DVB-S can take 20 seconds, because the firmware's modulator then needs
+  several attempts.
+- At 4000 kS/s this firmware version leaves gaps in the signal with QPSK 5/6, and
+  with QPSK 2/3 without pilots, both with normal frames. Receivers may not lock.
+  The plugin shows a warning, but transmits.
+- Do not control the Pluto with another program at the same time. If the mode or
+  the transmitter is changed, the plugin stops.
 
 **Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
 more bits for the same quality, but more receivers and encoders support it. For
@@ -140,6 +163,10 @@ voltage logic signal and needs a transistor or optocoupler.
   released, then the local oscillator is switched off.
 - If OBS crashes or the cable is pulled, none of that can happen. Do not
   leave a power amplifier unattended.
+- With the F5OEO PlutoDVB2 firmware the Pluto is asked to switch itself off in that
+  case: at once if OBS crashes, after about 6 seconds if the connection is lost.
+  The first was tested on a real Pluto+, the second only on a simulated one. Do not
+  rely on it.
 - The Pluto itself may radiate a little when it is powered up. Switch the
   amplifier on after it.
 - The Pluto's output is not filtered. Use a suitable band-pass filter before an
@@ -157,7 +184,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | No working H.265 encoder | Update the graphics driver, choose the encoder by hand, or use H.264 |
 | "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
-| F5OEO Tezuka firmware breaks up | Lower "Stream rate, share of the channel" |
+| "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
+| F5OEO PlutoDVB2 firmware breaks up | Lower "Stream rate, share of the channel" |
 
 ## What has been tested
 
@@ -198,11 +226,24 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - The Controls panel button: in OBS 30 on Linux, and its code with the Windows Qt
   libraries of OBS 33.0.3 under Wine, but not in the complete Windows OBS.
 
-- 4000 kS/s: only with the emulated Pluto over a local network connection, and as a
+- 4000 kS/s with the standard firmware: only with the emulated Pluto over a local network connection, and as a
   UDP stream to a test program.
+- Version 0.8.0, by the same user on a real Pluto over USB: 333 and 2000 kS/s work.
+- F5OEO PlutoDVB2 control: in OBS 30 on Linux, with a real MQTT broker and a
+  simulation written after the firmware's source code. DVB-S2 and DVB-S up to 4000
+  kS/s, level changes, a crash and a freeze of OBS, a broken connection, and firmware
+  that does not respond as expected.
+- F5OEO PlutoDVB2 0.5.16.7 on a real Pluto+ over USB, from OBS 30 on Linux on 437 MHz
+  into a dummy load. The Pluto's own receiver recorded the signal and leandvb decoded
+  it without packet errors: DVB-S2 QPSK 2/3 at 333 and 4000 kS/s (with pilots), and
+  DVB-S 7/8 at 1000 kS/s once locked. These were short recordings of about a second.
+  The Pluto switched off when OBS was killed.
+- Version 0.9.1 in Windows OBS, by the same user, with the F5OEO firmware: 333 and
+  4000 kS/s work. The FEC settings that the plugin warns about at 4000 kS/s did not
+  decode.
 
-Not tested: 4000 kS/s on any real radio, a Pluto+ or any Pluto over Ethernet, a
-real up-converter, libiio 1.x with a real Pluto or over USB, F5OEO Tezuka
+Not tested: 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
+up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
 ## Developing

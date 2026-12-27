@@ -4,7 +4,7 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "0.8.0"
+#define VERSION "0.9.1"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
@@ -73,3 +73,5 @@ struct FreqPlan {
 	std::string error;   /* empty if usable */
 };
 FreqPlan plan_frequency(obs_data_t *s);
+/* A mode the F5OEO firmware is known to send badly, or empty */
+std::string firmware_warning(obs_data_t *s);

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "f5oeo.h"
 #include "output.h"
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -396,6 +397,12 @@ static bool is_current(void *data)
 	return control && obs_obj_get_data(control) == data;
 }
 
+static obs_data_t *control_settings()
+{
+	std::lock_guard<std::mutex> g(control_lock);
+	return obs_source_get_settings(control);
+}
+
 static std::string status_text()
 {
 	std::string s = output ? output_status(output) : "";
@@ -482,25 +489,32 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	auto show = [&](const char *n, bool v) { obs_property_set_visible(obs_properties_get(p, n), v); };
 
 	const double ch = obs_data_get_double(s, S_CHANNEL);
-	for (const char *n : {S_URI, S_CHANNEL, S_UPCONV, S_GAIN, S_PTT, "frequencies"})
+	for (const char *n : {S_CHANNEL, S_UPCONV, S_GAIN, "frequencies"})
+		show(n, pluto || udp);
+	for (const char *n : {S_URI, S_PTT})
 		show(n, pluto);
-	show(S_FREQ, pluto && ch <= 0);
-	show(S_LO, pluto && strcmp(obs_data_get_string(s, S_UPCONV), "none") != 0);
+	show(S_PROVIDER, !udp);
+	show(S_FREQ, (pluto || udp) && ch <= 0);
+	show(S_LO, (pluto || udp) && strcmp(obs_data_get_string(s, S_UPCONV), "none") != 0);
 	obs_property_set_description(obs_properties_get(p, "frequencies"), freq_text(s).c_str());
-	for (const char *n : {S_HOST, S_PORT, S_UDPPCT, "udp_note"})
+	for (const char *n : {S_HOST, S_PORT, S_UDPPCT, "store_call", "udp_note"})
 		show(n, udp);
 	show(S_FILE, mode == "tsfile" || mode == "iqfile");
 	show(S_STEREO, obs_data_get_int(s, S_ARATE) >= 24);
 	const bool s2 = strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S") != 0;
-	for (const char *n : {S_MODULATION, S_ROLLOFF, S_PILOTS, S_FRAME})
+	for (const char *n : {S_MODULATION, S_PILOTS, S_FRAME})
 		show(n, s2);
+	show(S_ROLLOFF, s2 && !udp); /* that firmware always uses 0.20 */
 	show("dvbs_note", !s2);
 	show("fast_note", (pluto || udp) && obs_data_get_int(s, S_SR) > 2000);
-	obs_property_set_description(
-		obs_properties_get(p, "fast_note"),
-		udp ? "Experimental: not tested with F5OEO Tezuka firmware. Set the same symbol rate on the Pluto's web page."
-		    : "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
-		      "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.");
+	std::string note = "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
+			   "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.";
+	if (udp) {
+		note = firmware_warning(s);
+		if (note.empty())
+			note = "Experimental: check that your receiver locks.";
+	}
+	obs_property_set_description(obs_properties_get(p, "fast_note"), note.c_str());
 	show(S_VRATE, !obs_data_get_bool(s, S_VAUTO));
 	obs_property_set_description(obs_properties_get(p, "rates"), rate_text(s).c_str());
 	return true;
@@ -569,12 +583,29 @@ static obs_properties_t *control_properties(void *data)
 	/* Station */
 	o = obs_properties_add_text(p, S_CALL, "Callsign (service name)", OBS_TEXT_DEFAULT);
 	obs_property_set_long_description(o, "Shown by receivers. Up to 40 characters");
+	/* In place of the provider name, which the F5OEO firmware does not let us set */
+	o = obs_properties_add_button2(
+		p, "store_call", "Store callsign in the Pluto (it restarts)",
+		[](obs_properties_t *props, obs_property_t *, void *d) {
+			std::string text = "Not while transmitting.";
+			if (!is_current(d)) {
+				text = "This window belongs to another profile. Close it and open it again.";
+			} else if (!output_running(output)) {
+				obs_data_t *s = control_settings();
+				text = F5oeoTx::store_callsign(obs_data_get_string(s, S_HOST), obs_data_get_string(s, S_CALL));
+				obs_data_release(s);
+			}
+			obs_property_set_description(obs_properties_get(props, "status"), text.c_str());
+			return true;
+		},
+		data);
+	obs_property_set_long_description(o, "Needed once. This firmware sends the callsign stored in the Pluto");
 	o = obs_properties_add_text(p, S_PROVIDER, "Provider name", OBS_TEXT_DEFAULT);
 	obs_property_set_long_description(o, "Shown by receivers next to the callsign. Up to 40 characters, may be empty");
 	o = obs_properties_add_list(p, S_MODE, "Send to", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(o, "Pluto, standard firmware (modulated by this plugin)", "pluto");
 	/* Not the old F5OEO firmware versions, which only take RTMP */
-	obs_property_list_add_string(o, "Pluto, F5OEO Tezuka firmware (transport stream over UDP)", "udp");
+	obs_property_list_add_string(o, "Pluto, F5OEO PlutoDVB2 firmware (controlled by this plugin)", "udp");
 	obs_property_list_add_string(o, "Test: transport stream file", "tsfile");
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
 	obs_property_set_modified_callback(o, on_change);
@@ -607,8 +638,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_int_set_suffix(o, " %");
 	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, "udp_note",
-				"Set frequency, power, symbol rate, modulation and PTT on the Pluto's own web page, "
-				"and choose the same standard and modulation below.",
+				"The plugin sets everything in the Pluto when it starts. The firmware sends the callsign stored "
+				"in the Pluto and its own provider name. PTT on GPO0 always follows the transmitter.",
 				OBS_TEXT_INFO);
 	obs_properties_add_path(p, S_FILE, "File", OBS_PATH_FILE_SAVE, nullptr, nullptr);
 	o = obs_properties_add_int(p, S_MAXTIME, "Stop automatically after (0 = never)", 0, 600, 1);
@@ -623,7 +654,7 @@ static obs_properties_t *control_properties(void *data)
 	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
-	obs_property_list_add_int(o, "4000 kS/s (experimental, not over USB)", 4000);
+	obs_property_list_add_int(o, "4000 kS/s (experimental)", 4000);
 	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, "fast_note", "", OBS_TEXT_INFO);
 	o = obs_properties_add_list(p, S_MODULATION, "Modulation", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
@@ -678,7 +709,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "A longer delay lets the encoder spend more bits on difficult pictures");
 
 	if (active)
-		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, S_UDPPCT,
+		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, S_UDPPCT, "store_call",
 				      S_FILE, S_MAXTIME, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);

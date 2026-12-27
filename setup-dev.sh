@@ -21,4 +21,6 @@ mkdir -p deps; cd deps
 [ -d tinyiiod ] || { git clone --depth 1 https://github.com/analogdevicesinc/libtinyiiod tinyiiod; cmake -S tinyiiod -B tinyiiod/b -DBUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$PWD/prefix"; cmake --build tinyiiod/b; cmake --install tinyiiod/b; }
 [ -x iio-emu/b/iio-emu ] || { [ -d iio-emu ] || git clone --depth 1 https://github.com/analogdevicesinc/iio-emu; cmake -S iio-emu -B iio-emu/b -DCMAKE_PREFIX_PATH="$PWD/prefix" -DCMAKE_BUILD_RPATH="$PWD/prefix/lib" -DCMAKE_CXX_FLAGS="-I$PWD/prefix/include" -DCMAKE_EXE_LINKER_FLAGS="-L$PWD/prefix/lib"; cmake --build iio-emu/b; }
 [ -f pluto.xml ] || curl -fL -o pluto.xml https://raw.githubusercontent.com/analogdevicesinc/pyadi-iio/main/test/emu/devices/pluto.xml
+# MQTT broker for test/run-f5oeo.sh, unpacked only: installing it would start a service
+[ -d mosquitto ] || { mkdir -p mq; (cd mq; apt-get download mosquitto libmosquitto1 libcjson1 libwebsockets19t64 libdlt2 libev4t64 libuv1t64; for f in *.deb; do dpkg -x "$f" ../mosquitto; done); }
 echo "Ready. Next: ./test/run.sh and ./package-windows.sh"

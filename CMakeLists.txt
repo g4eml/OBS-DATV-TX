@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(datv-tx VERSION 0.8.0 LANGUAGES C CXX)
+project(datv-tx VERSION 0.9.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +13,7 @@ pkg_check_modules(OBS REQUIRED IMPORTED_TARGET libobs)
 pkg_check_modules(AV REQUIRED IMPORTED_TARGET libavcodec libavutil)
 find_library(OBS_FRONTEND NAMES obs-frontend-api REQUIRED)
 
-add_library(datv-tx MODULE src/plugin.cpp src/controls_button.cpp src/output.cpp src/dvbs2.cpp src/dvbs.cpp src/tsmux.cpp src/encoder.cpp src/pluto.cpp)
+add_library(datv-tx MODULE src/plugin.cpp src/controls_button.cpp src/output.cpp src/dvbs2.cpp src/dvbs.cpp src/tsmux.cpp src/encoder.cpp src/pluto.cpp src/f5oeo.cpp)
 target_compile_options(datv-tx PRIVATE -O3 -Wall -Wextra)
 target_link_libraries(datv-tx PRIVATE PkgConfig::OBS PkgConfig::AV ${OBS_FRONTEND} Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(datv-tx PROPERTIES PREFIX "")

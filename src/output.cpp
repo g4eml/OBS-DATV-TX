@@ -4,6 +4,7 @@
  */
 #include "dvbs.h" /* std headers before the OBS ones */
 #include "encoder.h"
+#include "f5oeo.h"
 #include "pluto.h"
 #include "tsmux.h"
 
@@ -114,8 +115,11 @@ RatePlan plan_rates(obs_data_t *s)
 		p.rolloff_pct = c.rolloff_pct;
 	}
 	p.mux = p.channel;
-	if (!strcmp(obs_data_get_string(s, S_MODE), "udp"))
+	if (!strcmp(obs_data_get_string(s, S_MODE), "udp")) {
+		if (!is_dvbs(s))
+			p.rolloff_pct = 20; /* the firmware's own filter */
 		p.mux *= obs_data_get_int(s, S_UDPPCT) / 100.0;
+	}
 	p.audio = (int)obs_data_get_int(s, S_ARATE) * 1000;
 	const int fit = auto_video_bitrate(p.mux, p.audio, AudioEncoder::sample_rate_for(p.audio), (double)obs_data_get_int(s, S_FPS));
 	p.video = fit;
@@ -129,6 +133,24 @@ RatePlan plan_rates(obs_data_t *s)
 static bool is_network_uri(const std::string &uri)
 {
 	return uri.compare(0, 3, "ip:") == 0 && uri.size() > 3 && uri != "ip:192.168.2.1";
+}
+
+/* Measured on a Pluto+ with release 0.5.16.7: in these modes its modulator does
+ * not keep up and leaves a gap in every frame, so receivers may not lock. Only a
+ * warning, because other versions of the firmware may be better. */
+std::string firmware_warning(obs_data_t *s)
+{
+	const std::string fec = obs_data_get_string(s, S_FEC);
+	if (strcmp(obs_data_get_string(s, S_MODE), "udp") || is_dvbs(s) || obs_data_get_int(s, S_SR) <= 2000 ||
+	    strcmp(obs_data_get_string(s, S_MODULATION), "QPSK") || obs_data_get_bool(s, S_FRAME))
+		return "";
+	if (fec == "2/3" && !obs_data_get_bool(s, S_PILOTS))
+		return "Warning: receivers may not lock. Firmware 0.5.16.7 leaves gaps in the signal with QPSK 2/3 at this rate. "
+		       "Pilots, short frames or another FEC avoid it.";
+	if (fec == "5/6")
+		return "Warning: receivers may not lock. Firmware 0.5.16.7 leaves gaps in the signal with QPSK 5/6 at this rate. "
+		       "Short frames or another FEC avoid it.";
+	return "";
 }
 
 FreqPlan plan_frequency(obs_data_t *s)
@@ -228,12 +250,14 @@ private:
 	Clock::time_point started{};
 
 	/* settings for this run */
-	std::string mode, host, file, callsign, provider;
+	std::string mode, host, file, callsign, provider, warning;
 	bool use_dvbs = false;
 	dvbs2::Config mod_cfg;             /* DVB-S2 */
 	const dvbs::Fec *dvbs_fec = nullptr; /* DVB-S */
 	int symbol_rate = 0, port = 0, max_minutes = 0;
 	PlutoTx::Config pluto_cfg;
+	F5oeoTx::Config f5oeo_cfg;
+	std::unique_ptr<F5oeoTx> f5oeo;
 	FreqPlan freq;
 	RatePlan rates;
 	VideoEncoder::Config vcfg;
@@ -280,6 +304,7 @@ bool DatvOutput::start()
 	dvbs_fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
 	rates = plan_rates(s);
 	gain = obs_data_get_double(s, S_GAIN);
+	warning = firmware_warning(s);
 	delay_ms = (int)obs_data_get_int(s, S_DELAY);
 	channels = obs_data_get_bool(s, S_STEREO) && rates.audio >= 24000 ? 2 : 1;
 
@@ -308,8 +333,12 @@ bool DatvOutput::start()
 		callsign.pop_back();
 	if (callsign.empty())
 		err = "Enter your callsign first. It is sent as the service name.";
-	else if (mode == "pluto" && !freq.error.empty())
+	else if ((mode == "pluto" || mode == "udp") && !freq.error.empty())
 		err = freq.error;
+	else if (mode == "udp" && freq.invert)
+		err = "The F5OEO firmware cannot invert the spectrum, which an up-converter with its LO above needs.";
+	else if (mode == "udp" && F5oeoTx::firmware_callsign(callsign).empty())
+		err = "The callsign must begin with letters or digits for the F5OEO firmware.";
 	else if (!rates.valid)
 		err = use_dvbs ? "This FEC is not part of DVB-S."
 			       : "This combination of modulation, FEC and frame length is not part of DVB-S2.";
@@ -324,6 +353,22 @@ bool DatvOutput::start()
 		err = "Too little room for video. Use a higher symbol rate or FEC, or less audio.";
 	else if ((mode == "tsfile" || mode == "iqfile") && file.empty())
 		err = "Choose a file name first.";
+
+	f5oeo_cfg = {};
+	f5oeo_cfg.host = host;
+	f5oeo_cfg.ts_port = port;
+	f5oeo_cfg.freq_hz = freq.pluto * 1e6;
+	f5oeo_cfg.symbol_rate = symbol_rate;
+	f5oeo_cfg.dvbs = use_dvbs;
+	f5oeo_cfg.callsign = callsign;
+	if (use_dvbs && dvbs_fec) {
+		f5oeo_cfg.fec = dvbs_fec->name;
+	} else if (const dvbs2::ModCod *m = use_dvbs ? nullptr : dvbs2::find_modcod(mod_cfg.modcod)) {
+		f5oeo_cfg.fec = m->fec;
+		f5oeo_cfg.modulation = m->modulation;
+		f5oeo_cfg.short_frames = mod_cfg.short_frames;
+		f5oeo_cfg.pilots = mod_cfg.pilots;
+	}
 
 	struct obs_video_info ovi;
 	if (err.empty() && obs_get_video_info(&ovi)) {
@@ -605,7 +650,7 @@ bool DatvOutput::run_modulator(std::string &err)
 	return ok;
 }
 
-/* ---- transport stream path: UDP or TS file ---------------------------- */
+/* ---- transport stream path: F5OEO firmware (UDP) or TS file ---------------------------- */
 
 #ifdef _WIN32
 typedef SOCKET socket_t;
@@ -629,7 +674,8 @@ bool DatvOutput::run_ts(std::string &err)
 #endif
 		struct addrinfo hints = {};
 		hints.ai_socktype = SOCK_DGRAM;
-		if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &ai) || !ai) {
+		hints.ai_family = AF_INET;
+		if (getaddrinfo(f5oeo->address().c_str(), std::to_string(port).c_str(), &hints, &ai) || !ai) {
 			err = "Cannot resolve " + host;
 			return false;
 		}
@@ -639,7 +685,7 @@ bool DatvOutput::run_ts(std::string &err)
 			err = "Cannot open a UDP socket";
 			return false;
 		}
-		plog(LOG_INFO, "Sending %.1f kbit/s TS to udp://%s:%d", rates.mux / 1e3, host.c_str(), port);
+		plog(LOG_INFO, "Sending %.1f kbit/s TS to udp://%s:%d", rates.mux / 1e3, f5oeo->address().c_str(), port);
 	} else {
 		f = create_file(file);
 		if (!f) {
@@ -649,9 +695,17 @@ bool DatvOutput::run_ts(std::string &err)
 	}
 	const auto t0 = Clock::now();
 	started = t0;
-	set_state(udp ? "Sending to " + host : "Writing TS file");
-	on_air = true;
-	phase_changed();
+	if (!udp) {
+		set_state("Writing TS file");
+		on_air = true;
+		phase_changed();
+	}
+	/* The transmitter goes on once the stream has been running for a while.
+	 * That waits for answers, so it has its own thread. */
+	std::string key_err;
+	std::future<bool> keying;
+	double current_gain = gain;
+	auto next_check = t0 + std::chrono::milliseconds(800);
 	uint8_t buf[7 * 188];
 	const double us = sizeof(buf) * 8 * 1e6 / rates.mux;
 	bool ok = true;
@@ -664,6 +718,33 @@ bool DatvOutput::run_ts(std::string &err)
 			err = encoder_failed ? "The video encoder failed." : "The transmit time limit was reached.";
 			ok = false;
 			break;
+		}
+		if (udp && Clock::now() >= next_check) {
+			next_check = Clock::now() + std::chrono::milliseconds(100);
+			if (on_air) {
+				if (!f5oeo->healthy(err)) {
+					ok = false;
+					break;
+				}
+				const double want = gain;
+				if (want != current_gain) {
+					f5oeo->set_gain(want);
+					current_gain = want;
+				}
+			} else if (!keying.valid()) {
+				current_gain = gain;
+				keying = std::async(std::launch::async,
+						    [&, want = current_gain] { return f5oeo->key(want, key_err); });
+			} else if (keying.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+				if (!keying.get()) {
+					err = key_err;
+					ok = false;
+					break;
+				}
+				on_air = true;
+				set_state(warning.empty() ? "ON AIR" : "ON AIR\n" + warning);
+				phase_changed();
+			}
 		}
 		for (int i = 0; i < 7; i++)
 			mux->next_packet(buf + i * 188, (int64_t)os_gettime_ns());
@@ -682,6 +763,14 @@ bool DatvOutput::run_ts(std::string &err)
 		}
 	}
 	if (udp) {
+		f5oeo->abandon();
+		if (keying.valid())
+			keying.wait();
+		std::string off_err;
+		if (!f5oeo->close(off_err)) { /* RF off before anything else */
+			err = off_err;
+			ok = false;
+		}
 		close_socket(sock);
 		freeaddrinfo(ai);
 	} else {
@@ -727,6 +816,23 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	ai.speakers = channels == 2 ? SPEAKERS_STEREO : SPEAKERS_MONO;
 	obs_output_set_audio_conversion(output, &ai);
 
+	if (mode == "udp") {
+		f5oeo.reset(new F5oeoTx(stopping));
+		const bool ready = f5oeo->open(f5oeo_cfg, err);
+		if (!f5oeo->version().empty())
+			plog(LOG_INFO, "Pluto at %s, firmware %s", f5oeo->address().c_str(), f5oeo->version().c_str());
+		if (!ready || stopping) {
+			std::string off_err;
+			if (!f5oeo->close(off_err)) {
+				err = off_err;
+				return false;
+			}
+			return stopping;
+		}
+		if (!warning.empty())
+			plog(LOG_WARNING, "%s", warning.c_str());
+		plog(LOG_INFO, "Pluto set to %.6f MHz%s", freq.pluto, freq.converted ? ", behind an up-converter" : "");
+	}
 	if (stopping)
 		return true;
 	accepting = true;
@@ -747,6 +853,11 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	} else if (attached) {
 		ok = (mode == "pluto" || mode == "iqfile") ? run_modulator(err) : run_ts(err);
 	}
+	std::string off_err;
+	if (f5oeo && !f5oeo->close(off_err)) { /* if the stream never started */
+		err = off_err;
+		ok = false;
+	}
 	{
 		std::lock_guard<std::mutex> g(q_lock);
 		accepting = false;
@@ -764,6 +875,7 @@ void DatvOutput::run()
 	std::string err;
 	int code = OBS_OUTPUT_SUCCESS;
 	const bool ok = transmit(err, code);
+	f5oeo.reset(); /* switches off if a path above did not */
 	if (mux) {
 		auto st = mux->stats();
 		plog(LOG_INFO, "Finished: %llu packets, %.1f%% null, %llu late and %llu dropped pictures, "

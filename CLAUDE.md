@@ -3,7 +3,7 @@
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
 ADALM-Pluto. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
-standard firmware (F5OEO Tezuka firmware also possible; old F5OEO
+standard firmware (F5OEO PlutoDVB2 firmware also possible; old F5OEO
 versions only take RTMP and are not supported) and libiio 0.26. More
 transmitters may be added, hence the general name.
 
@@ -17,6 +17,8 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run.sh '{"modulation":"8PSK","fec":"2/3","pilots":true}'  # with other settings
     ./test/run.sh '{"symbol_rate_ks":1000}' 1000000 4      # rate, samples/symbol
     ./test/run.sh '{"standard":"DVB-S","fec":"3/4"}'       # DVB-S
+    ./test/run-f5oeo.sh       # F5OEO mode: real MQTT broker, simulated firmware
+    ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
@@ -39,12 +41,16 @@ and update "What has been tested" in the README honestly.
 | `src/dvbs2.cpp` | DVB-S2 modulator and pulse shaping; `ldpc_tables.h` are standard tables |
 | `src/dvbs.cpp` | DVB-S modulator; shares the pulse shaping in `dvbs2.cpp` |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
+| `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
 | `src/controls_button.cpp` | Button in the OBS Controls panel |
 
 ## Transmitter rules
 
 - Set the attenuator to -89.75 dB before tuning: retuning runs calibrations that
   would be radiated. Open it only after valid signal reaches the DAC.
+- F5OEO mode: the same order by MQTT, each step confirmed by the firmware. Its
+  `tx/mute` is LO power-down, and PTT follows it, so both change together. The last
+  will on the connection mutes the Pluto if we vanish: never connect without it.
 - On stop: attenuator first, then PTT off, then LO power-down, then disconnect.
 - A callsign is required (sent as the service name). Default level is -30 dB.
 - Channel and "Other frequency" always mean the on-air frequency. The Pluto
@@ -98,13 +104,29 @@ and update "What has been tested" in the README honestly.
   and sending in turn on one thread did not keep up on the emulator; above 2000
   the next block is made on a second thread while one is sent. Run only one such
   test at a time.
+- F5OEO PlutoDVB2 firmware (github.com/F5OEO/plutosdr-fw and pluto-ori-ps, read at
+  release 0.5.16.7): topics are `cmd/pluto/CALL/...` and `dt/pluto/CALL/...`, status
+  once a second. It listens on 230.10.0.1:1234 until `tssourceaddress` is set, and
+  leaks a socket each time, so set it only if different. An empty payload crashes it.
+  DVB-S 7/8 must be sent as 8/9. Frequencies go through a float (up to 256 Hz off).
+  `digitalgain` while the modulator is off hangs the Pluto until its watchdog
+  restarts it (seen on a Pluto+). It replaces our SDT with its stored callsign. `cmd/pluto/call` writes flash and
+  reboots. The user reports that the newer F5OEO firmware project does not run on the
+  Pluto or Pluto+, so do not refer to it.
+- PlutoDVB2 0.5.16.7, measured on the Pluto+: after DVB-S the DVB-S2 modulator stalls
+  the first few starts and falls back to "pass" within 2 s, so `open()` watches it
+  muted and retries. At 4000 kS/s QPSK 5/6 and 2/3 (2/3 without pilots only), normal
+  frames, have extra symbols in every frame. The user wants a warning for that, not a
+  refusal: other firmware versions may be better.
+- The simulator only knows what we have read or seen. Try new commands on a real
+  Pluto one by one, muted.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
   provides one and logs the commands.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.8.0
+## State at 0.9.1
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
@@ -124,9 +146,18 @@ in Windows OBS. Switching while connecting or on the air, and creating, removing
 profiles were tested by us on the emulator only. Renaming a profile, and the
 "save changes?" question of a window left open, were not tested at all.
 
-Version 0.8.0 adds 4000 kS/s (experimental): emulator and local UDP only.
+Version 0.8.0 adds 4000 kS/s (experimental): emulator and local UDP only. The user
+confirmed 333 and 2000 kS/s over USB, and that the 4000 menu entry and its warning
+display properly in Windows OBS.
 
-Not yet confirmed on hardware: 4000 kS/s, a Pluto over Ethernet, up-converter setting, F5OEO Tezuka UDP mode, libiio 1.x,
+Version 0.9.x controls the F5OEO PlutoDVB2 firmware by MQTT. 0.9.0 crashed the
+user's Pluto+ (`digitalgain`). 0.9.1, tested by us on that Pluto+ (0.5.16.7, USB,
+dummy load, Linux OBS), recorded with its own receiver and decoded by leandvb: DVB-S2
+333 and 4000 kS/s, DVB-S 1000 kS/s, and OBS killed on the air. The user confirmed
+storing the callsign, and 333 and 4000 kS/s with 0.9.1 in Windows OBS. The FEC
+settings with a warning at 4000 failed to decode there too; they stay selectable.
+
+Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.
