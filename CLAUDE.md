@@ -3,7 +3,8 @@
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
 ADALM-Pluto. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
-standard firmware (F5OEO firmware also possible) and libiio 0.26. More
+standard firmware (F5OEO Tezuka firmware also possible; old F5OEO
+versions only take RTMP and are not supported) and libiio 0.26. More
 transmitters may be added, hence the general name.
 
 This software keys a real transmitter. Never weaken the order in "Transmitter
@@ -21,10 +22,11 @@ rules", and say plainly what was tested on hardware and what was only emulated.
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
 write -89.75. Late or skipped pictures on a slow machine are only the software
 encoder running out of CPU. Samples per symbol: smallest integer >= 4 that gives
-at least 2.2 MS/s (333 kS/s -> 7, 500 -> 5, 1000 -> 4), but 2 for 1500 and 2000.
+at least 2.2 MS/s (333 kS/s -> 7, 500 -> 5, 1000 -> 4), but 2 for 1500, 2000 and
+4000.
 
-For a release, change the version in `src/output.h`, `CMakeLists.txt` and the
-README status line, and update "What has been tested" in the README honestly.
+For a release, change the version in `src/output.h` and `CMakeLists.txt`,
+and update "What has been tested" in the README honestly.
 
 ## Source map
 
@@ -91,13 +93,18 @@ README status line, and update "What has been tested" in the README honestly.
 - USB 2 does not carry 6 or 8 MS/s to the Pluto: the signal pulses and nothing in
   libiio reports it. Stay at or below 4 MS/s, which is proven. The emulator does
   not show this.
+- 4000 kS/s needs 8 MS/s, so `start()` only accepts it for `ip:` addresses other
+  than 192.168.2.1 (network over USB), and for the UDP and file modes. Modulating
+  and sending in turn on one thread did not keep up on the emulator; above 2000
+  the next block is made on a second thread while one is sent. Run only one such
+  test at a time.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
   provides one and logs the commands.
 - `DATV_TX_AUTOSTART`, `DATV_TX_AUTOOPEN` and `DATV_TX_LIBIIO1` are environment
   variables for tests only.
 
-## State at 0.7.0
+## State at 0.8.0
 
 Confirmed by the user on real hardware (versions 0.1.x): 437 MHz into a Ryde
 receiver at 333, 500 and 1000 kS/s, and the Controls panel button.
@@ -117,7 +124,9 @@ in Windows OBS. Switching while connecting or on the air, and creating, removing
 profiles were tested by us on the emulator only. Renaming a profile, and the
 "save changes?" question of a window left open, were not tested at all.
 
-Not yet confirmed on hardware: up-converter setting, F5OEO UDP mode, libiio 1.x,
+Version 0.8.0 adds 4000 kS/s (experimental): emulator and local UDP only.
+
+Not yet confirmed on hardware: 4000 kS/s, a Pluto over Ethernet, up-converter setting, F5OEO Tezuka UDP mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

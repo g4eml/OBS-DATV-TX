@@ -60,10 +60,11 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
    second text that receivers show, "Amateur TV" unless you change it.
 2. Choose where to send:
    - **Pluto, standard firmware**: the plugin does the modulation itself. All settings are controlled from the OBS Plugin.
-   - **Pluto, F5OEO DATV firmware**: the plugin sends a transport stream to UDP
+   - **Pluto, F5OEO Tezuka firmware**: the plugin sends a transport stream to UDP
      port 8282 and the Pluto modulates it. You will need to set frequency, power, standard,
      modulation and PTT on the Pluto's web page, and the same standard and
      modulation in the plugin. This is not as convenient as using the standard firmware.
+     Old versions of the F5OEO firmware that only accept RTMP do not work.
    - **Test: transport stream file**: no radio. Play the result in VLC.
 3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
    air**.
@@ -94,6 +95,18 @@ data: 1/4 to 9/10 with QPSK, 3/5 to 9/10 with 8PSK. 8PSK and higher FEC values
 leave more room for video but need a stronger signal. If you change the
 standard or modulation and it does not have the chosen FEC, the nearest lower one
 is selected, or the lowest if there is none. 9/10 needs normal frames.
+
+**4000 kS/s is experimental** and has not been tried on a real radio. It is about
+4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
+standard firmware. There are two ways:
+- **A Pluto on wired gigabit Ethernet**, such as a Pluto+, with firmware that
+  behaves like a standard Pluto. Set the Pluto address to `ip:` and its network
+  address, for example `ip:192.168.1.50`. The plugin refuses `auto`, `usb:` and
+  `ip:192.168.2.1` (the network link over USB) at this rate. It needs about 260
+  Mbit/s without interruption. Lost samples are not reported, so check the signal
+  on a receiver or spectrum analyser. If the network fails while on the air, the
+  plugin cannot switch the transmitter off.
+- **F5OEO Tezuka firmware**, if it accepts this rate. Set the same rate on its web page.
 
 **Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
 more bits for the same quality, but more receivers and encoders support it. For
@@ -144,7 +157,7 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | No working H.265 encoder | Update the graphics driver, choose the encoder by hand, or use H.264 |
 | "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
-| F5OEO firmware breaks up | Lower "Stream rate, share of the channel" |
+| F5OEO Tezuka firmware breaks up | Lower "Stream rate, share of the channel" |
 
 ## What has been tested
 
@@ -185,7 +198,11 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - The Controls panel button: in OBS 30 on Linux, and its code with the Windows Qt
   libraries of OBS 33.0.3 under Wine, but not in the complete Windows OBS.
 
-Not tested: a real up-converter, libiio 1.x with a real Pluto or over USB, F5OEO
+- 4000 kS/s: only with the emulated Pluto over a local network connection, and as a
+  UDP stream to a test program.
+
+Not tested: 4000 kS/s on any real radio, a Pluto+ or any Pluto over Ethernet, a
+real up-converter, libiio 1.x with a real Pluto or over USB, F5OEO Tezuka
 firmware, runs longer than 2 hours, macOS.
 
 ## Developing

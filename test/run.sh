@@ -29,8 +29,10 @@ P
 python3 test/rate_proxy.py $RATE "$T/commands.log" & PROXY=$!
 trap 'kill $EMU $PROXY 2>/dev/null || true' EXIT
 sleep 1
-export XDG_CONFIG_HOME=$D/obs-config XDG_RUNTIME_DIR=$D/xdg LIBGL_ALWAYS_SOFTWARE=1 DATV_TX_AUTOSTART=1
-xvfb-run -a -s "-screen 0 1600x1200x24" bash -c "obs --multi > '$T/obs.log' 2>&1 & O=\$!; sleep 25; kill -INT \$O
+# No session bus: OBS would wait 25 s for a desktop portal that is not there
+export DBUS_SESSION_BUS_ADDRESS=disabled: XDG_CONFIG_HOME=$D/obs-config XDG_RUNTIME_DIR=$D/xdg LIBGL_ALWAYS_SOFTWARE=1 DATV_TX_AUTOSTART=1
+xvfb-run -a -s "-screen 0 1600x1200x24" bash -c "obs --multi > '$T/obs.log' 2>&1 & O=\$!
+  for i in \$(seq 60); do grep -qE 'Pluto at|Writing|Sending|Not transmitting' '$T/obs.log' && break; sleep 1; done; sleep 20; kill -INT \$O
   for i in \$(seq 12); do kill -0 \$O 2>/dev/null || exit 0; sleep 1; done; echo 'FAIL: OBS did not exit'; kill -9 \$O"
 grep -E '\[datv-tx\]|leaks' "$T/obs.log"
 echo "Attenuator writes, in order (must start and end at -89.75):"; grep -A1 hardwaregain "$T/commands.log" | grep "= "

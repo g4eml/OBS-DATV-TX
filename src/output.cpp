@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -121,6 +122,13 @@ RatePlan plan_rates(obs_data_t *s)
 	if (!obs_data_get_bool(s, S_VAUTO)) /* never more than fits */
 		p.video = std::min(fit, (int)obs_data_get_int(s, S_VRATE) * 1000);
 	return p;
+}
+
+/* A Pluto on a real network. 192.168.2.1 is its network link over USB, which is
+ * no faster than USB itself. */
+static bool is_network_uri(const std::string &uri)
+{
+	return uri.compare(0, 3, "ip:") == 0 && uri.size() > 3 && uri != "ip:192.168.2.1";
 }
 
 FreqPlan plan_frequency(obs_data_t *s)
@@ -305,8 +313,11 @@ bool DatvOutput::start()
 	else if (!rates.valid)
 		err = use_dvbs ? "This FEC is not part of DVB-S."
 			       : "This combination of modulation, FEC and frame length is not part of DVB-S2.";
-	else if (symbol_rate < 125000 || symbol_rate > 2000000)
-		err = "The symbol rate must be between 125 and 2000 kS/s.";
+	else if (symbol_rate < 125000 || symbol_rate > 4000000)
+		err = "The symbol rate must be between 125 and 4000 kS/s.";
+	else if (mode == "pluto" && symbol_rate > 2000000 && !is_network_uri(pluto_cfg.uri))
+		err = "Above 2000 kS/s the Pluto must be on a wired gigabit network, because USB is too slow. "
+		      "Set the Pluto address to ip: and its network address (192.168.2.1 is the USB link).";
 	else if (!size_ok)
 		err = "The picture size must look like 1280x720.";
 	else if (rates.video < 40000)
@@ -451,7 +462,8 @@ bool DatvOutput::run_modulator(std::string &err)
 {
 	/* An integer number of samples per symbol, fast enough for the AD936x
 	 * without its FIR filter (above 2.083 MS/s). USB to the Pluto keeps up with
-	 * 4 MS/s; at 6 MS/s the signal had gaps. */
+	 * 4 MS/s; at 6 MS/s the signal had gaps. 4000 kS/s needs 8 MS/s and is
+	 * only accepted for a Pluto on the network, see start(). */
 	int osr = 4;
 	while ((double)symbol_rate * osr < 2.2e6)
 		osr++;
@@ -494,7 +506,10 @@ bool DatvOutput::run_modulator(std::string &err)
 	dvbs2::Interpolator shaper(osr, rates.rolloff_pct / 100.f);
 	std::vector<int16_t> iq;
 	std::vector<dvbs2::cf> mirrored;
-	size_t used = 0; /* int16 values already sent */
+	size_t used = 0; /* int16 values already taken from iq */
+	/* Sending takes much of the time at 8 MS/s, so the next block is made
+	 * meanwhile. One thread is enough, and proven, at the lower rates. */
+	const bool parallel = symbol_rate > 2000000;
 	bool keyed = false, ok = true;
 	double current_gain = 0;
 	uint64_t blocks = 0;
@@ -506,18 +521,12 @@ bool DatvOutput::run_modulator(std::string &err)
 		phase_changed();
 	}
 
-	while (!stopping && ok) {
-		if (time_up()) {
-			plog(LOG_INFO, "Transmit time limit reached");
-			err = "The transmit time limit was reached.";
-			ok = false;
-			break;
-		}
-		if (encoder_failed) {
-			err = "The video encoder failed.";
-			ok = false;
-			break;
-		}
+	std::vector<int16_t> current, next;
+	auto make_block = [&] {
+#ifdef _WIN32
+		if (parallel)
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
 		while ((iq.size() - used) / 2 < block) {
 			if (used) {
 				iq.erase(iq.begin(), iq.begin() + (ptrdiff_t)used);
@@ -536,13 +545,41 @@ bool DatvOutput::run_modulator(std::string &err)
 			}
 			shaper.process(symbols, sym.size(), IQ_RMS, iq);
 		}
+		next.assign(iq.begin() + (ptrdiff_t)used, iq.begin() + (ptrdiff_t)(used + block * 2));
+		used += block * 2;
+	};
+	/* Declared last: it waits for its thread before the rest goes away */
+	std::future<void> pending;
+
+	while (!stopping && ok) {
+		if (time_up()) {
+			plog(LOG_INFO, "Transmit time limit reached");
+			err = "The transmit time limit was reached.";
+			ok = false;
+			break;
+		}
+		if (encoder_failed) {
+			err = "The video encoder failed.";
+			ok = false;
+			break;
+		}
+		if (parallel) {
+			if (!pending.valid()) /* first block */
+				pending = std::async(std::launch::async, make_block);
+			pending.get();
+			current.swap(next);
+			pending = std::async(std::launch::async, make_block);
+		} else {
+			make_block();
+			current.swap(next);
+		}
 		if (f) {
-			ok = fwrite(&iq[used], 4, block, f) == block;
+			ok = fwrite(current.data(), 4, block, f) == block;
 			if (!ok)
 				err = "Disk full?";
 			wait_stop(t0 + std::chrono::microseconds((int64_t)(1e6 * (double)(blocks * block) / (double)fs)));
 		} else {
-			ok = pluto.write(&iq[used], block, err);
+			ok = pluto.write(current.data(), block, err);
 			/* Only key up once valid signal has reached the DAC */
 			const double want = gain;
 			if (ok && !keyed && blocks >= 2) {
@@ -556,10 +593,11 @@ bool DatvOutput::run_modulator(std::string &err)
 				current_gain = want;
 			}
 		}
-		used += block * 2;
 		blocks++;
 	}
 	pluto.close(); /* RF off before anything else */
+	if (pending.valid())
+		pending.wait();
 	if (f)
 		fclose(f);
 	if (shaper.clipped())

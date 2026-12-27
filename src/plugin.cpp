@@ -495,6 +495,12 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	for (const char *n : {S_MODULATION, S_ROLLOFF, S_PILOTS, S_FRAME})
 		show(n, s2);
 	show("dvbs_note", !s2);
+	show("fast_note", (pluto || udp) && obs_data_get_int(s, S_SR) > 2000);
+	obs_property_set_description(
+		obs_properties_get(p, "fast_note"),
+		udp ? "Experimental: not tested with F5OEO Tezuka firmware. Set the same symbol rate on the Pluto's web page."
+		    : "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
+		      "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.");
 	show(S_VRATE, !obs_data_get_bool(s, S_VAUTO));
 	obs_property_set_description(obs_properties_get(p, "rates"), rate_text(s).c_str());
 	return true;
@@ -567,7 +573,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "Shown by receivers next to the callsign. Up to 40 characters, may be empty");
 	o = obs_properties_add_list(p, S_MODE, "Send to", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(o, "Pluto, standard firmware (modulated by this plugin)", "pluto");
-	obs_property_list_add_string(o, "Pluto, F5OEO DATV firmware (transport stream over UDP)", "udp");
+	/* Not the old F5OEO firmware versions, which only take RTMP */
+	obs_property_list_add_string(o, "Pluto, F5OEO Tezuka firmware (transport stream over UDP)", "udp");
 	obs_property_list_add_string(o, "Test: transport stream file", "tsfile");
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
 	obs_property_set_modified_callback(o, on_change);
@@ -616,7 +623,9 @@ static obs_properties_t *control_properties(void *data)
 	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
+	obs_property_list_add_int(o, "4000 kS/s (experimental, not over USB)", 4000);
 	obs_property_set_modified_callback(o, on_change);
+	obs_properties_add_text(p, "fast_note", "", OBS_TEXT_INFO);
 	o = obs_properties_add_list(p, S_MODULATION, "Modulation", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(o, "QPSK", "QPSK");
 	obs_property_list_add_string(o, "8PSK", "8PSK");
@@ -653,7 +662,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_modified_callback(o, on_change);
 	o = obs_properties_add_bool(p, S_VAUTO, "Fit video bitrate to the channel");
 	obs_property_set_modified_callback(o, on_change);
-	o = obs_properties_add_int(p, S_VRATE, "Video bitrate", 40, 5000, 5);
+	o = obs_properties_add_int(p, S_VRATE, "Video bitrate", 40, 10000, 5);
 	obs_property_int_set_suffix(o, " kbit/s");
 	o = obs_properties_add_list(p, S_ARATE, "Audio bitrate (AAC)", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(o, "8 kbit/s (muffled speech)", 8);
