@@ -18,6 +18,7 @@
 
 #include "f5oeo.h"
 #include "output.h"
+#include "radio.h"
 #include "status_label.h"
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -29,7 +30,7 @@ MODULE_EXPORT const char *obs_module_name(void)
 }
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "DVB-S and DVB-S2 amateur television transmitter for the ADALM-Pluto";
+	return "DVB-S and DVB-S2 amateur television transmitter for the ADALM-Pluto and HackRF One";
 }
 
 #define CONTROL_ID "datv_tx_control"
@@ -476,27 +477,38 @@ static std::string freq_text(obs_data_t *s)
 	if (!f.error.empty())
 		return f.error;
 	char b[200];
+	const RadioInfo *radio = radio_info(obs_data_get_string(s, S_MODE));
+	const char *name = radio ? radio->name : "Radio";
 	if (f.converted)
-		snprintf(b, sizeof(b), "Pluto output: %.6f MHz\nOn air: %.6f MHz", f.pluto, f.air);
+		snprintf(b, sizeof(b), "%s output: %.6f MHz\nOn air: %.6f MHz", name, f.radio, f.air);
 	else
-		snprintf(b, sizeof(b), "Pluto output and on air: %.6f MHz", f.air);
+		snprintf(b, sizeof(b), "%s output and on air: %.6f MHz", name, f.air);
 	return b;
 }
 
 static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 {
 	const std::string mode = obs_data_get_string(s, S_MODE);
-	const bool pluto = mode == "pluto", udp = mode == "udp";
+	const bool pluto = mode == "pluto", udp = mode == "udp", hackrf = mode == "hackrf";
+	const RadioInfo *radio = radio_info(mode);
 	auto show = [&](const char *n, bool v) { obs_property_set_visible(obs_properties_get(p, n), v); };
 
 	const double ch = obs_data_get_double(s, S_CHANNEL);
 	for (const char *n : {S_CHANNEL, S_UPCONV, S_GAIN, "frequencies"})
-		show(n, pluto || udp);
+		show(n, radio);
 	for (const char *n : {S_URI, S_PTT})
 		show(n, pluto);
+	for (const char *n : {S_HACKRF_SERIAL, S_HACKRF_AMP, "hackrf_note"})
+		show(n, hackrf);
+	if (radio) {
+		/* Below its range a radio would send more than was asked for */
+		obs_property_float_set_limits(obs_properties_get(p, S_GAIN), radio->min_db, 0, radio->step_db);
+		if (obs_data_get_double(s, S_GAIN) < radio->min_db)
+			obs_data_set_double(s, S_GAIN, radio->min_db);
+	}
 	show(S_PROVIDER, !udp);
-	show(S_FREQ, (pluto || udp) && ch <= 0);
-	show(S_LO, (pluto || udp) && strcmp(obs_data_get_string(s, S_UPCONV), "none") != 0);
+	show(S_FREQ, radio && ch <= 0);
+	show(S_LO, radio && strcmp(obs_data_get_string(s, S_UPCONV), "none") != 0);
 	obs_property_set_description(obs_properties_get(p, "frequencies"), freq_text(s).c_str());
 	for (const char *n : {S_HOST, S_PORT, "store_call", "udp_note"})
 		show(n, udp);
@@ -507,10 +519,10 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 		show(n, s2);
 	show(S_ROLLOFF, s2 && !udp); /* that firmware always uses 0.20 */
 	show("dvbs_note", !s2);
-	show("fast_note", (pluto || udp) && obs_data_get_int(s, S_SR) > 2000);
+	show("fast_note", radio && obs_data_get_int(s, S_SR) > 2000);
 	std::string note = "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
 			   "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.";
-	if (udp) {
+	if (udp || hackrf) {
 		note = firmware_warning(s);
 		if (note.empty())
 			note = "Experimental: check that your receiver locks.";
@@ -643,6 +655,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_list_add_string(o, "Pluto, standard firmware (modulated by this plugin)", "pluto");
 	/* Not the old F5OEO firmware versions, which only take RTMP */
 	obs_property_list_add_string(o, "Pluto, F5OEO PlutoDVB2 firmware (controlled by this plugin)", "udp");
+	obs_property_list_add_string(o, "HackRF One (modulated by this plugin)", "hackrf");
 	obs_property_list_add_string(o, "Test: transport stream file", "tsfile");
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
 	obs_property_set_modified_callback(o, on_change);
@@ -651,15 +664,16 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_text(p, S_URI, "Pluto address (auto, usb:, ip:192.168.2.1)", OBS_TEXT_DEFAULT);
 	obs_properties_add_text(p, S_HOST, "Pluto IP address", OBS_TEXT_DEFAULT);
 	obs_properties_add_int(p, S_PORT, "UDP port", 1, 65535, 1);
+	obs_properties_add_text(p, S_HACKRF_SERIAL, "HackRF serial number (empty: the first one)", OBS_TEXT_DEFAULT);
 	o = obs_properties_add_list(p, S_CHANNEL, "QO-100 Channel", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
 	for (auto &c : channels)
 		obs_property_list_add_float(o, c.label, c.uplink);
 	obs_property_set_modified_callback(o, on_change);
-	o = obs_properties_add_float(p, S_FREQ, "On-air frequency", 70, 50000, 0.000001);
+	o = obs_properties_add_float(p, S_FREQ, "On-air frequency", 1, 50000, 0.000001);
 	obs_property_float_set_suffix(o, " MHz");
 	obs_property_set_modified_callback(o, on_change);
 	o = obs_properties_add_list(p, S_UPCONV, "Up-converter", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(o, "None, the Pluto transmits directly", "none");
+	obs_property_list_add_string(o, "None, the radio transmits directly", "none");
 	obs_property_list_add_string(o, "LO below the on-air frequency (usual)", "below");
 	obs_property_list_add_string(o, "LO above the on-air frequency (inverting)", "above");
 	obs_property_set_modified_callback(o, on_change);
@@ -670,6 +684,9 @@ static obs_properties_t *control_properties(void *data)
 	o = obs_properties_add_float_slider(p, S_GAIN, "Output level (0 = maximum)", -89, 0, 0.5);
 	obs_property_float_set_suffix(o, " dB");
 	obs_property_set_long_description(o, "Can be changed while transmitting. More power follows after a second, less at once");
+	o = obs_properties_add_bool(p, S_HACKRF_AMP, "Use the HackRF's RF amplifier (about 11 dB more)");
+	obs_property_set_long_description(o, "Its output level is not adjustable by itself. Try without it first");
+	obs_properties_add_text(p, "hackrf_note", "The HackRF has no PTT output. Its level changes in steps of 1 dB.", OBS_TEXT_INFO);
 	obs_properties_add_bool(p, S_PTT, "Drive GPO0 high while transmitting (PTT)");
 
 	obs_properties_add_text(p, "udp_note",
@@ -742,7 +759,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "A longer delay lets the encoder spend more bits on difficult pictures");
 
 	if (active)
-		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
+		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
 				      S_FILE, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);

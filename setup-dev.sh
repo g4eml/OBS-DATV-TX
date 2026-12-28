@@ -7,7 +7,7 @@ OBS=33.0.3 OBSDEPS=2026-10-23
 SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
 $SUDO apt-get update
 $SUDO apt-get install -y git curl unzip zip cmake g++ pkg-config python3 ffmpeg \
-  libobs-dev libavcodec-dev libavutil-dev libsimde-dev libiio0 libiio-dev obs-studio \
+  libobs-dev libavcodec-dev libavutil-dev libsimde-dev libiio0 libiio-dev libhackrf0 python3-numpy obs-studio \
   g++-mingw-w64-x86-64-posix mingw-w64-tools xvfb \
   libxml2-dev libserialport-dev libaio-dev libusb-1.0-0-dev libzstd-dev
 mkdir -p deps; cd deps
@@ -15,6 +15,9 @@ mkdir -p deps; cd deps
 [ -d obs-src ] || git clone --depth 1 -b $OBS https://github.com/obsproject/obs-studio obs-src
 [ -d obs-win ] || { curl -fL -o obs.zip https://github.com/obsproject/obs-studio/releases/download/$OBS/OBS-Studio-$OBS-Windows-x64.zip; unzip -q obs.zip -d obs-win; rm obs.zip; }
 [ -d obs-deps ] || { curl -fL -o d.zip https://github.com/obsproject/obs-deps/releases/download/$OBSDEPS/windows-deps-$OBSDEPS-x64.zip; unzip -q d.zip -d obs-deps; rm d.zip; }
+# For the hackrf.dll in the Windows package
+[ -d hackrf-src ] || git clone --depth 1 -b v2026.01.3 https://github.com/greatscottgadgets/hackrf hackrf-src
+[ -d libusb-src ] || git clone --depth 1 -b v1.0.29 https://github.com/libusb/libusb libusb-src
 # Independent DVB-S2 receiver
 [ -x leandvb ] || { git clone --depth 1 -b work https://github.com/pabr/leansdr; g++ -O3 -march=native -w -Ileansdr/src -DVERSION='"dev"' -DLEANSDR_EXTENSIONS leansdr/src/apps/leandvb.cc -o leandvb; }
 # Pluto emulator

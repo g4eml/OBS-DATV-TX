@@ -5,7 +5,7 @@
 #include "dvbs.h" /* std headers before the OBS ones */
 #include "encoder.h"
 #include "f5oeo.h"
-#include "pluto.h"
+#include "radio.h"
 #include "tsmux.h"
 
 #include <atomic>
@@ -54,6 +54,8 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_string(s, S_PROVIDER, "Amateur TV");
 	obs_data_set_default_string(s, S_MODE, "pluto");
 	obs_data_set_default_string(s, S_URI, "auto");
+	obs_data_set_default_string(s, S_HACKRF_SERIAL, "");
+	obs_data_set_default_bool(s, S_HACKRF_AMP, false);
 	obs_data_set_default_double(s, S_CHANNEL, 2409.25);
 	obs_data_set_default_double(s, S_FREQ, 437.0);
 	obs_data_set_default_string(s, S_UPCONV, "none");
@@ -162,7 +164,7 @@ FreqPlan plan_frequency(obs_data_t *s)
 	const double channel = obs_data_get_double(s, S_CHANNEL); /* 0: other */
 	const std::string conv = obs_data_get_string(s, S_UPCONV);
 	const double lo = obs_data_get_double(s, S_LO);
-	f.air = f.pluto = channel > 0 ? channel : obs_data_get_double(s, S_FREQ);
+	f.air = f.radio = channel > 0 ? channel : obs_data_get_double(s, S_FREQ);
 	f.converted = conv == "below" || conv == "above";
 	f.invert = conv == "above";
 	if (f.converted) {
@@ -170,16 +172,17 @@ FreqPlan plan_frequency(obs_data_t *s)
 			f.error = "Enter the up-converter's LO frequency.";
 			return f;
 		}
-		f.pluto = f.invert ? lo - f.air : f.air - lo;
-		if (f.pluto <= 0) {
+		f.radio = f.invert ? lo - f.air : f.air - lo;
+		if (f.radio <= 0) {
 			f.error = f.invert ? "The up-converter LO must be above the transmit frequency."
 					   : "The up-converter LO must be below the transmit frequency.";
 			return f;
 		}
 	}
-	if (f.pluto < 70 || f.pluto > 6000) {
+	const RadioInfo *radio = radio_info(obs_data_get_string(s, S_MODE));
+	if (radio && (f.radio < radio->min_mhz || f.radio > radio->max_mhz)) {
 		char b[160];
-		snprintf(b, sizeof(b), "The Pluto would need %.6f MHz, which is outside its range.", f.pluto);
+		snprintf(b, sizeof(b), "The %s would need %.6f MHz, which is outside its range.", radio->name, f.radio);
 		f.error = b;
 	}
 	return f;
@@ -268,7 +271,9 @@ private:
 	dvbs2::Config mod_cfg;             /* DVB-S2 */
 	const dvbs::Fec *dvbs_fec = nullptr; /* DVB-S */
 	int symbol_rate = 0, port = 0;
-	PlutoTx::Config pluto_cfg;
+	const RadioInfo *radio = nullptr; /* null when writing a file */
+	RadioTx::Config radio_cfg;
+	std::atomic<uint64_t> gaps{0}; /* in the signal, as far as the radio can tell */
 	F5oeoTx::Config f5oeo_cfg;
 	std::unique_ptr<F5oeoTx> f5oeo;
 	FreqPlan freq;
@@ -320,13 +325,17 @@ bool DatvOutput::start()
 	delay_ms = (int)obs_data_get_int(s, S_DELAY);
 	channels = obs_data_get_bool(s, S_STEREO) && rates.audio >= 24000 ? 2 : 1;
 
-	pluto_cfg = {};
-	pluto_cfg.uri = obs_data_get_string(s, S_URI);
+	radio = radio_info(mode);
+	radio_cfg = {};
+	const bool hackrf = mode == "hackrf";
+	radio_cfg.address = obs_data_get_string(s, hackrf ? S_HACKRF_SERIAL : S_URI);
 	freq = plan_frequency(s);
-	pluto_cfg.freq_hz = freq.pluto * 1e6;
-	pluto_cfg.gpo0_ptt = obs_data_get_bool(s, S_PTT);
-	if (char *dir = obs_module_file("libiio")) {
-		pluto_cfg.libiio_dir = dir;
+	radio_cfg.freq_hz = freq.radio * 1e6;
+	radio_cfg.symbol_rate = symbol_rate;
+	radio_cfg.ptt = obs_data_get_bool(s, S_PTT);
+	radio_cfg.amp = obs_data_get_bool(s, S_HACKRF_AMP);
+	if (char *dir = obs_module_file(hackrf ? "hackrf" : "libiio")) {
+		radio_cfg.library_dir = dir;
 		bfree(dir);
 	}
 
@@ -345,7 +354,7 @@ bool DatvOutput::start()
 		callsign.pop_back();
 	if (callsign.empty())
 		err = "Enter your callsign first. It is sent as the service name.";
-	else if ((mode == "pluto" || mode == "udp") && !freq.error.empty())
+	else if (radio && !freq.error.empty())
 		err = freq.error;
 	else if (mode == "udp" && freq.invert)
 		err = "The F5OEO firmware cannot invert the spectrum, which an up-converter with its LO above needs.";
@@ -356,7 +365,7 @@ bool DatvOutput::start()
 			       : "This combination of modulation, FEC and frame length is not part of DVB-S2.";
 	else if (symbol_rate < 125000 || symbol_rate > 4000000)
 		err = "The symbol rate must be between 125 and 4000 kS/s.";
-	else if (mode == "pluto" && symbol_rate > 2000000 && !is_network_uri(pluto_cfg.uri))
+	else if (mode == "pluto" && symbol_rate > 2000000 && !is_network_uri(radio_cfg.address))
 		err = "Above 2000 kS/s the Pluto must be on a wired gigabit network, because USB is too slow. "
 		      "Set the Pluto address to ip: and its network address (192.168.2.1 is the USB link).";
 	else if (!size_ok)
@@ -369,7 +378,7 @@ bool DatvOutput::start()
 	f5oeo_cfg = {};
 	f5oeo_cfg.host = host;
 	f5oeo_cfg.ts_port = port;
-	f5oeo_cfg.freq_hz = freq.pluto * 1e6;
+	f5oeo_cfg.freq_hz = freq.radio * 1e6;
 	f5oeo_cfg.symbol_rate = symbol_rate;
 	f5oeo_cfg.dvbs = use_dvbs;
 	f5oeo_cfg.callsign = callsign;
@@ -404,6 +413,7 @@ bool DatvOutput::start()
 	encoder_failed = false;
 	bytes = 0;
 	dropped = 0;
+	gaps = 0;
 	first_ts = last_index = -1;
 	set_state("Connecting...");
 	tx_thread = std::thread([this] { run(); });
@@ -518,36 +528,27 @@ static FILE *create_file(const std::string &name)
 #endif
 }
 
-/* ---- modulator path: Pluto or IQ file --------------------------------- */
+/* ---- modulator path: radio or IQ file --------------------------------- */
 
 bool DatvOutput::run_modulator(std::string &err)
 {
-	/* An integer number of samples per symbol, fast enough for the AD936x
-	 * without its FIR filter (above 2.083 MS/s). USB to the Pluto keeps up with
-	 * 4 MS/s; at 6 MS/s the signal had gaps. 4000 kS/s needs 8 MS/s and is
-	 * only accepted for a Pluto on the network, see start(). */
-	int osr = 4;
-	while ((double)symbol_rate * osr < 2.2e6)
-		osr++;
-	while (osr > 2 && (double)symbol_rate * osr > 4.1e6)
-		osr--;
+	/* A file has the samples the Pluto would get */
+	std::unique_ptr<RadioTx> tx = create_radio(radio ? mode : "pluto");
+	const int osr = tx->samples_per_symbol(symbol_rate);
 	const long long fs = (long long)symbol_rate * osr;
 	/* 25 ms blocks */
 	const size_t block = std::max<size_t>(4096, (size_t)(fs / 40 / 1024) * 1024);
 
-	PlutoTx pluto;
 	FILE *f = nullptr;
-	if (mode == "pluto") {
-		pluto_cfg.sample_rate = fs;
-		pluto_cfg.rf_bandwidth = std::max(200000LL, (long long)(symbol_rate * 1.5));
-		pluto_cfg.buffer_samples = block;
-		const bool opened = pluto.open(pluto_cfg, err);
-		if (!PlutoTx::library().empty())
-			plog(LOG_INFO, "Using %s", PlutoTx::library().c_str());
+	if (radio) {
+		radio_cfg.sample_rate = fs;
+		radio_cfg.buffer_samples = block;
+		const bool opened = tx->open(radio_cfg, err);
+		if (!tx->library().empty())
+			plog(LOG_INFO, "Using %s", tx->library().c_str());
 		if (!opened)
 			return false;
-		plog(LOG_INFO, "Pluto at %s: %.6f MHz, %lld S/s (%d per symbol)", pluto.uri().c_str(),
-		     pluto_cfg.freq_hz / 1e6, fs, osr);
+		plog(LOG_INFO, "%s: %.6f MHz, %lld S/s (%d per symbol)", tx->device().c_str(), radio_cfg.freq_hz / 1e6, fs, osr);
 		if (freq.converted)
 			plog(LOG_INFO, "On air at %.6f MHz through the up-converter%s", freq.air,
 			     freq.invert ? ", spectrum inverted to match" : "");
@@ -577,7 +578,7 @@ bool DatvOutput::run_modulator(std::string &err)
 	uint64_t blocks = 0;
 	const auto t0 = Clock::now();
 	started = t0;
-	set_state(mode == "pluto" ? "ON AIR" : "Writing IQ file");
+	set_state(radio ? "ON AIR" : "Writing IQ file");
 	if (f) {
 		on_air = true;
 		phase_changed();
@@ -599,7 +600,7 @@ bool DatvOutput::run_modulator(std::string &err)
 				bytes += 188;
 			});
 			const dvbs2::cf *symbols = sym.data();
-			if (mode == "pluto" && freq.invert) { /* the converter mirrors it back */
+			if (radio && freq.invert) { /* the converter mirrors it back */
 				mirrored.resize(sym.size());
 				for (size_t i = 0; i < sym.size(); i++)
 					mirrored[i] = std::conj(sym[i]);
@@ -635,27 +636,30 @@ bool DatvOutput::run_modulator(std::string &err)
 				err = "Disk full?";
 			wait_stop(t0 + std::chrono::microseconds((int64_t)(1e6 * (double)(blocks * block) / (double)fs)));
 		} else {
-			ok = pluto.write(current.data(), block, err);
+			ok = tx->write(current.data(), block, err);
 			/* Only key up once valid signal has reached the DAC */
 			const double want = level();
-			if (ok && !keyed && blocks >= 2) {
-				ok = pluto.key(want, err);
+			if (ok && !keyed && tx->signal_present()) {
+				ok = tx->key(want, err);
 				keyed = true;
 				on_air = true;
 				phase_changed();
 				current_gain = want;
 			} else if (keyed && want != current_gain) {
-				pluto.set_gain(want);
+				tx->set_gain(want);
 				current_gain = want;
 			}
+			gaps = tx->gaps();
 		}
 		blocks++;
 	}
-	pluto.close(); /* RF off before anything else */
+	tx->close(); /* RF off before anything else */
 	if (pending.valid())
 		pending.wait();
 	if (f)
 		fclose(f);
+	if (gaps)
+		plog(LOG_WARNING, "The signal was interrupted %llu times", (unsigned long long)gaps.load());
 	if (shaper.clipped())
 		plog(LOG_WARNING, "%llu samples clipped", (unsigned long long)shaper.clipped());
 	return ok;
@@ -842,7 +846,7 @@ bool DatvOutput::transmit(std::string &err, int &code)
 		}
 		if (!warning.empty())
 			plog(LOG_WARNING, "%s", warning.c_str());
-		plog(LOG_INFO, "Pluto set to %.6f MHz%s", freq.pluto, freq.converted ? ", behind an up-converter" : "");
+		plog(LOG_INFO, "Pluto set to %.6f MHz%s", freq.radio, freq.converted ? ", behind an up-converter" : "");
 	}
 	if (stopping)
 		return true;
@@ -862,7 +866,7 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	if (!ok) {
 		err = "OBS refused to start the output.";
 	} else if (attached) {
-		ok = (mode == "pluto" || mode == "iqfile") ? run_modulator(err) : run_ts(err);
+		ok = ((radio && radio->iq) || mode == "iqfile") ? run_modulator(err) : run_ts(err);
 	}
 	std::string off_err;
 	if (f5oeo && !f5oeo->close(off_err)) { /* if the stream never started */
@@ -926,6 +930,9 @@ std::string DatvOutput::status()
 			 st.packets ? 100.0 * st.null_packets / st.packets : 0.0, (unsigned long long)st.video_late,
 			 (unsigned long long)st.video_dropped, (unsigned long long)dropped.load());
 		s += b;
+		if (gaps)
+			s += "\nWarning: the signal was interrupted " + std::to_string(gaps.load()) +
+			     " times. The computer or USB is too slow.";
 	}
 	return s;
 }

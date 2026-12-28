@@ -1,16 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "pluto.h"
+#include "dynlib.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
 
 static const double MAX_ATTENUATION = -89.75;
 
@@ -170,71 +167,6 @@ static void use_v1()
 
 /* ---- finding the library ---------------------------------------------- */
 
-static void *open_lib(const std::string &name)
-{
-#ifdef _WIN32
-	int n = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
-	std::vector<wchar_t> w(n);
-	MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, w.data(), n);
-	bool path = false;
-	for (auto &c : w) {
-		if (c == L'/')
-			c = L'\\';
-		path |= c == L'\\';
-	}
-	return (void *)LoadLibraryExW(w.data(), nullptr, path ? LOAD_WITH_ALTERED_SEARCH_PATH : 0);
-#else
-	return dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
-#endif
-}
-
-static void close_lib(void *h)
-{
-#ifdef _WIN32
-	FreeLibrary((HMODULE)h);
-#else
-	dlclose(h);
-#endif
-}
-
-static void *find_symbol(void *h, const char *name)
-{
-#ifdef _WIN32
-	return (void *)GetProcAddress((HMODULE)h, name);
-#else
-	return dlsym(h, name);
-#endif
-}
-
-static std::string lib_path(void *h, const char *symbol)
-{
-#ifdef _WIN32
-	(void)symbol;
-	wchar_t w[1024];
-	DWORD n = GetModuleFileNameW((HMODULE)h, w, 1024);
-	char b[3072];
-	int m = n ? WideCharToMultiByte(CP_UTF8, 0, w, (int)n, b, sizeof(b), nullptr, nullptr) : 0;
-	return std::string(b, (size_t)m);
-#else
-	Dl_info i;
-	void *p = find_symbol(h, symbol);
-	return p && dladdr(p, &i) && i.dli_fname ? i.dli_fname : "";
-#endif
-}
-
-/* Looks functions up and remembers whether one was missing */
-struct Symbols {
-	void *lib;
-	bool ok = true;
-	template<class F> void get(F &fn, const char *name)
-	{
-		void *p = find_symbol(lib, name);
-		if (!p)
-			ok = false;
-		memcpy(&fn, &p, sizeof(p));
-	}
-};
-
 static bool bind_v0(void *h)
 {
 	Symbols s{h};
@@ -350,9 +282,23 @@ static bool load_iio(const std::string &dir, std::string &err)
 	return loaded;
 }
 
-std::string PlutoTx::library()
+std::string PlutoTx::library() const
 {
 	return iio_description;
+}
+
+/* An integer number of samples per symbol, fast enough for the AD936x without its
+ * FIR filter (above 2.083 MS/s). USB to the Pluto keeps up with 4 MS/s; at 6 MS/s
+ * the signal had gaps. 4000 kS/s needs 8 MS/s and is only accepted for a Pluto on
+ * the network, see DatvOutput::start(). */
+int PlutoTx::samples_per_symbol(int symbol_rate) const
+{
+	int osr = 4;
+	while ((double)symbol_rate * osr < 2.2e6)
+		osr++;
+	while (osr > 2 && (double)symbol_rate * osr > 4.1e6)
+		osr--;
+	return osr;
 }
 
 /* ---- radio ------------------------------------------------------------ */
@@ -361,14 +307,15 @@ bool PlutoTx::open(const Config &cfg, std::string &err)
 {
 	close();
 	cfg_ = cfg;
-	if (!load_iio(cfg.libiio_dir, err))
+	const long long rf_bandwidth = std::max(200000LL, (long long)(cfg.symbol_rate * 1.5));
+	if (!load_iio(cfg.library_dir, err))
 		return false;
 
 	std::vector<std::string> uris;
-	if (cfg.uri.empty() || cfg.uri == "auto")
+	if (cfg.address.empty() || cfg.address == "auto")
 		uris = {"usb:", "ip:192.168.2.1", "ip:pluto.local"};
 	else
-		uris = {cfg.uri};
+		uris = {cfg.address};
 	for (auto &u : uris) {
 		ctx_ = iio.create_context_from_uri(u.c_str());
 		if (ctx_) {
@@ -377,7 +324,7 @@ bool PlutoTx::open(const Config &cfg, std::string &err)
 		}
 	}
 	if (!ctx_) {
-		err = "No Pluto found at " + (cfg.uri.empty() ? std::string("auto") : cfg.uri) +
+		err = "No Pluto found at " + (cfg.address.empty() ? std::string("auto") : cfg.address) +
 		      ". Check the cable, the driver and the address.";
 		return false;
 	}
@@ -423,7 +370,7 @@ bool PlutoTx::open(const Config &cfg, std::string &err)
 	/* Some set-ups leave the FPGA interpolator on; this selects "off" */
 	iio.channel_attr_write_longlong(di, "sampling_frequency", cfg.sample_rate);
 	iio.channel_attr_write(tx, "rf_port_select", "A");
-	iio.channel_attr_write_longlong(tx, "rf_bandwidth", cfg.rf_bandwidth);
+	iio.channel_attr_write_longlong(tx, "rf_bandwidth", rf_bandwidth);
 	r = iio.channel_attr_write_longlong(lo, "frequency", (long long)(cfg.freq_hz + 0.5));
 	if (r < 0) {
 		err = "The Pluto rejected the frequency " + std::to_string(cfg.freq_hz / 1e6) +
@@ -463,6 +410,7 @@ bool PlutoTx::write(const int16_t *iq, size_t count, std::string &err)
 		err = "Lost contact with the Pluto (error " + std::to_string((long long)r) + ").";
 		return false;
 	}
+	writes_++;
 	return true;
 }
 
@@ -480,7 +428,7 @@ bool PlutoTx::set_gain(double db)
 
 bool PlutoTx::key(double gain_db, std::string &err)
 {
-	if (cfg_.gpo0_ptt) {
+	if (cfg_.ptt) {
 		/* AD936x: 0x26 bit 4 = manual GPO control, 0x27 bit 4 = GPO0 */
 		ptt_ = true;
 		if (iio.device_debug_attr_write(phy_, "direct_reg_access", "0x26 0x10") < 0 ||
@@ -513,4 +461,5 @@ void PlutoTx::close()
 	ctx_ = phy_ = dds_ = buf_ = nullptr;
 	ptt_ = false;
 	capacity_ = 0;
+	writes_ = 0;
 }
