@@ -444,6 +444,14 @@ static std::string rate_text(obs_data_t *s)
 	if (!r.valid)
 		return "Not a valid mode: with DVB-S2, 9/10 needs normal frames.";
 	char b[200];
+	if (!strcmp(obs_data_get_string(s, S_MODE), "stream")) {
+		int n = 0;
+		if (r.channel > 0)
+			n = snprintf(b, sizeof(b), "Channel %.1f kbit/s, ", r.channel / 1e3);
+		snprintf(b + n, sizeof(b) - n, "%s %.1f kbit/s, video %d kbit/s, audio %d kbit/s", n ? "stream" : "Stream",
+			 r.mux / 1e3, r.video / 1000, r.audio / 1000);
+		return b;
+	}
 	const double occupied = obs_data_get_int(s, S_SR) * (1 + r.rolloff_pct / 100.0);
 	snprintf(b, sizeof(b), "Channel %.1f kbit/s, video %d kbit/s, audio %d kbit/s, about %.0f kHz wide",
 		 r.channel / 1e3, r.video / 1000, r.audio / 1000, occupied);
@@ -489,7 +497,8 @@ static std::string freq_text(obs_data_t *s)
 static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 {
 	const std::string mode = obs_data_get_string(s, S_MODE);
-	const bool pluto = mode == "pluto", udp = mode == "udp", hackrf = mode == "hackrf";
+	const bool pluto = mode == "pluto", udp = mode == "udp", hackrf = mode == "hackrf",
+		   stream = mode == "stream";
 	const RadioInfo *radio = radio_info(mode);
 	auto show = [&](const char *n, bool v) { obs_property_set_visible(obs_properties_get(p, n), v); };
 
@@ -512,13 +521,19 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	obs_property_set_description(obs_properties_get(p, "frequencies"), freq_text(s).c_str());
 	for (const char *n : {S_HOST, S_PORT, "store_call", "udp_note"})
 		show(n, udp);
+	for (const char *n : {S_STREAM_HOST, S_STREAM_PORT, S_STREAM_AUTO, "stream_note"})
+		show(n, stream);
+	const bool by_hand = stream_rate_by_hand(s); /* then the modulation does not matter */
+	show(S_STREAM_RATE, by_hand);
+	for (const char *n : {S_STANDARD, S_SR, S_FEC})
+		show(n, !by_hand);
 	show(S_FILE, mode == "tsfile" || mode == "iqfile");
 	show(S_STEREO, obs_data_get_int(s, S_ARATE) >= 24);
 	const bool s2 = strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S") != 0;
 	for (const char *n : {S_MODULATION, S_PILOTS, S_FRAME})
-		show(n, s2);
-	show(S_ROLLOFF, s2 && !udp); /* that firmware always uses 0.20 */
-	show("dvbs_note", !s2);
+		show(n, s2 && !by_hand);
+	show(S_ROLLOFF, s2 && !udp && !stream); /* the F5OEO firmware always uses 0.20 */
+	show("dvbs_note", !s2 && !by_hand);
 	show("fast_note", radio && obs_data_get_int(s, S_SR) > 2000);
 	std::string note = "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
 			   "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.";
@@ -556,8 +571,9 @@ static const char *toggle_label()
 	return output && output_running(output) ? "STOP TRANSMITTING" : "Start transmitting";
 }
 
-/* The window finds itself by this label, see status_label.cpp */
-#define SYMBOL_RATE_LABEL "Symbol rate"
+/* The window finds itself by this label, see status_label.cpp. It must be one that is
+ * never hidden, and without a long description, which would change its text. */
+#define MARKER_LABEL "Audio bitrate (AAC)"
 #define STATUS_SECONDS 2.0f
 
 /* A button's answer stays in place of the status for a while */
@@ -581,7 +597,7 @@ static void update_status(void *)
 	if (now == last && !output_running(output))
 		return;
 	last = now;
-	status_label_set(SYMBOL_RATE_LABEL, now.c_str());
+	status_label_set(MARKER_LABEL, now.c_str());
 }
 
 static void on_tick(void *, float seconds)
@@ -656,6 +672,7 @@ static obs_properties_t *control_properties(void *data)
 	/* Not the old F5OEO firmware versions, which only take RTMP */
 	obs_property_list_add_string(o, "Pluto, F5OEO PlutoDVB2 firmware (controlled by this plugin)", "udp");
 	obs_property_list_add_string(o, "HackRF One (modulated by this plugin)", "hackrf");
+	obs_property_list_add_string(o, "UDP stream to another device (which modulates it)", "stream");
 	obs_property_list_add_string(o, "Test: transport stream file", "tsfile");
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
 	obs_property_set_modified_callback(o, on_change);
@@ -664,6 +681,19 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_text(p, S_URI, "Pluto address (auto, usb:, ip:192.168.2.1)", OBS_TEXT_DEFAULT);
 	obs_properties_add_text(p, S_HOST, "Pluto IP address", OBS_TEXT_DEFAULT);
 	obs_properties_add_int(p, S_PORT, "UDP port", 1, 65535, 1);
+	obs_properties_add_text(p, S_STREAM_HOST, "IP address of the device", OBS_TEXT_DEFAULT);
+	obs_properties_add_int(p, S_STREAM_PORT, "Port of the device", 1, 65535, 1);
+	obs_properties_add_text(p, "stream_note",
+				"The plugin only sends the stream. Set frequency, level, modulation and PTT on the device itself. "
+				"UDP gives no answer, so the plugin cannot tell whether the device receives it.",
+				OBS_TEXT_INFO);
+	o = obs_properties_add_bool(p, S_STREAM_AUTO, "Calculate the stream bitrate from the modulation");
+	obs_property_set_long_description(o, "Choose the same modulation below as on the device. The stream uses 90 % of its channel");
+	obs_property_set_modified_callback(o, on_change);
+	o = obs_properties_add_int(p, S_STREAM_RATE, "Stream bitrate", 100, 20000, 1);
+	obs_property_int_set_suffix(o, " kbit/s");
+	obs_property_set_long_description(o, "The whole transport stream, sent at a constant rate. A little less than the device's channel carries");
+	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, S_HACKRF_SERIAL, "HackRF serial number (empty: the first one)", OBS_TEXT_DEFAULT);
 	o = obs_properties_add_list(p, S_CHANNEL, "QO-100 Channel", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
 	for (auto &c : channels)
@@ -701,7 +731,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_list_add_string(o, "DVB-S (older receivers)", "DVB-S");
 	obs_property_set_modified_callback(o, on_modulation);
 	obs_properties_add_text(p, "dvbs_note", "DVB-S always uses QPSK and roll-off 0.35.", OBS_TEXT_INFO);
-	o = obs_properties_add_list(p, S_SR, SYMBOL_RATE_LABEL, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
 	obs_property_list_add_int(o, "4000 kS/s (experimental)", 4000);
@@ -745,7 +775,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_modified_callback(o, on_change);
 	o = obs_properties_add_int(p, S_VRATE, "Video bitrate", 40, 10000, 5);
 	obs_property_int_set_suffix(o, " kbit/s");
-	o = obs_properties_add_list(p, S_ARATE, "Audio bitrate (AAC)", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	o = obs_properties_add_list(p, S_ARATE, MARKER_LABEL, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(o, "8 kbit/s (muffled speech)", 8);
 	obs_property_list_add_int(o, "12 kbit/s (speech, like SSB)", 12);
 	obs_property_list_add_int(o, "16 kbit/s (clear speech)", 16);
@@ -760,6 +790,7 @@ static obs_properties_t *control_properties(void *data)
 
 	if (active)
 		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
+				      S_STREAM_HOST, S_STREAM_PORT, S_STREAM_AUTO, S_STREAM_RATE,
 				      S_FILE, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
 			obs_property_set_enabled(obs_properties_get(p, n), false);

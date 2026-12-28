@@ -2,7 +2,7 @@
 
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
-ADALM-Pluto or a HackRF One. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
+ADALM-Pluto or a HackRF One, or sends the stream by UDP to another device. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
 standard firmware (F5OEO PlutoDVB2 firmware also possible; old F5OEO
 versions only take RTMP and are not supported) and libiio 0.26. More
 transmitters will be added one at a time, hence the general name: see `src/radio.h`.
@@ -19,6 +19,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run.sh '{"standard":"DVB-S","fec":"3/4"}'       # DVB-S
     ./test/run-f5oeo.sh       # F5OEO mode: real MQTT broker, simulated firmware
     ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
+    ./test/run-stream.sh      # "stream" mode: plain UDP to a test receiver
     ./test/run-hackrf-sim.sh  # simulated HackRF; 4th argument: a fault, see fake_hackrf.c
     ./test/run-hackrf.sh      # REAL HackRF, TRANSMITS: 40 dB into a Pluto's RX. See the script
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
@@ -100,7 +101,8 @@ and update "What has been tested" in the README honestly.
   deletes the button being clicked. Change the properties and return true.
 - `obs_source_update_properties()` rebuilds the window, which interrupts typing and
   closes open lists: never call it on a timer. `status_label.cpp` changes only the
-  text, and knows our window by its "Symbol rate" label. The status must stay the
+  text, and knows our window by its "Audio bitrate (AAC)" label,
+  which must stay visible in every mode. The status must stay the
   first label. Its Windows code can be run from WSL as a small MinGW program placed
   next to the Qt DLLs in deps/obs-win/bin/64bit.
 - libiio 1.0 for Windows installs a `libiio.dll` "compatibility layer" whose 0.x
@@ -188,7 +190,7 @@ Version 0.9.2: the status updates itself, "Stop automatically" and "Refresh stat
 are gone. Emulator only so far; the label code also ran with the Windows Qt of OBS 33.
 
 Version 0.9.3: typed level fixed (`level()`), and the F5OEO stream rate is fixed at 90 %
-of the channel (`F5OEO_SHARE`), no longer a setting. Emulator and simulator only.
+of the channel (`UDP_SHARE`), no longer a setting. Emulator and simulator only.
 
 Version 1.0.0 is 0.9.3 with the Pluto address and UDP port directly below "Send to".
 The user reports 1.0.0 "tested working OK on Windows OBS", without saying which firmware,
@@ -200,7 +202,14 @@ the README. After the process was killed on the air, the modulation stopped, a c
 down stayed, and Windows kept the dead process and the HackRF until it was unplugged (seen
 both times it was tried). Pluto modes: emulator only since the change.
 
-Not yet confirmed on hardware: the HackRF in Windows OBS, 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
+Version 1.2.0 adds "UDP stream to another device", mode `stream`: `run_ts()` without the
+F5OEO control. The mode called `udp` is the F5OEO firmware, kept for old settings. The rate is
+90 % of the chosen modulation's channel, or entered by hand; then the modulation settings
+are hidden and may be invalid. Tested by us from Linux OBS,
+and from Windows with `winhost.cpp` into WSL, to test receivers only. Measure rates in WSL with
+CLOCK_MONOTONIC_RAW: its normal clock was 2 % off while it was being corrected.
+
+Not yet confirmed on hardware: `stream` mode into any real device, the HackRF in Windows OBS, 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

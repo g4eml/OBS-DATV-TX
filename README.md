@@ -1,7 +1,8 @@
 # DATV Tx for OBS Studio
 
 Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
-sound, in DVB-S2 or DVB-S to an ADALM-Pluto or a HackRF One. The defaults are DVB-S2, 333 kS/s,
+sound, in DVB-S2 or DVB-S to an ADALM-Pluto or a HackRF One. It can also send the
+transport stream by UDP to another device that does the modulation. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
 You need an amateur licence that covers the frequency you use.
@@ -69,6 +70,8 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
      See "F5OEO PlutoDVB2 firmware" below.
      Old versions of the F5OEO firmware that only accept RTMP do not work.
    - **HackRF One**: the plugin does the modulation itself. See "HackRF One" below.
+   - **UDP stream to another device**: the plugin sends a transport stream and controls
+     nothing else. See "UDP stream to another device" below.
    - **Test: transport stream file**: no radio. Play the result in VLC.
 3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
    air**.
@@ -147,6 +150,21 @@ version 0.5.16.7 on a Pluto+. Start with a dummy load.
   The plugin shows a warning, but transmits.
 - Do not control the Pluto with another program at the same time. If the mode or
   the transmitter is changed, the plugin stops.
+
+**UDP stream to another device** is for a modulator or transmitter that takes an MPEG
+transport stream by UDP.
+- Enter the IP address and port of the device, and set the device to receive UDP on that
+  port. The packets are plain UDP, without RTP, with 7 transport stream packets (1316
+  bytes) in each.
+- Set frequency, level, modulation and PTT on the device itself. The plugin cannot switch
+  its transmitter on or off: check what the device does when the stream starts and stops.
+- **Calculate the stream bitrate from the modulation**: choose the same standard, symbol
+  rate, modulation, FEC, pilots and frame length as on the device. The stream then uses 90 %
+  of that channel, and the device has to fill the rest with null packets, as most do.
+- Without the tick you enter the **Stream bitrate** yourself. It is the constant rate of the
+  whole stream, with sound and null packets. If it is more than the channel carries, the
+  picture breaks up.
+- UDP gives no answer, so the plugin cannot tell whether the device receives the stream.
 
 **Video format**: H.265 gives the better picture at low symbol rates. H.264 needs
 more bits for the same quality, but more receivers and encoders support it. For
@@ -279,8 +297,13 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   more below the signal. The window was
   only checked in OBS 30 on Linux, with a simulated HackRF.
 - The Pluto and F5OEO modes of 1.1.0: on the emulator and the simulator only.
+- Version 1.2.0, UDP stream to another device: in OBS 30 on Linux to a test program on the
+  same computer, with a calculated rate (396 kbit/s) and rates of 1500 and 8000 kbit/s set
+  by hand. No packets were lost and the rate was right. The Windows
+  plugin in the OBS 33.0.3 libraries, without the OBS window, did the same from Windows to
+  Linux on the same computer at 396, 400 and 3000 kbit/s.
 
-Not tested: the HackRF in the complete Windows OBS, on Linux or into a real receiver, and
+Not tested: a UDP stream into a real modulator; the HackRF in the complete Windows OBS, on Linux or into a real receiver, and
 runs longer than 5 minutes with it; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
 up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
@@ -292,6 +315,7 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
     ./setup-dev.sh            # once
     ./test/run.sh             # end-to-end test with an emulated Pluto
     ./test/run-hackrf-sim.sh  # the same with a simulated HackRF
+    ./test/run-stream.sh      # the UDP stream to another device
     ./package-windows.sh      # Windows zip in dist/
 
 `CLAUDE.md` describes the design and the pitfalls.

@@ -4,14 +4,14 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "1.1.0"
+#define VERSION "1.2.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
 /* Setting names, shared by the output and the control window */
 #define S_CALL "callsign"
 #define S_PROVIDER "provider"
-#define S_MODE "mode" /* pluto, udp, hackrf (see radio.cpp), tsfile, iqfile */
+#define S_MODE "mode" /* pluto, udp (F5OEO firmware), hackrf (see radio.cpp), stream, tsfile, iqfile */
 #define S_URI "uri"
 #define S_HACKRF_SERIAL "hackrf_serial"
 #define S_HACKRF_AMP "hackrf_amp"
@@ -42,6 +42,11 @@
 #define S_DELAY "delay_ms"
 #define S_HOST "udp_host"
 #define S_PORT "udp_port"
+/* Mode "stream": UDP to a device we do not control */
+#define S_STREAM_HOST "stream_host"
+#define S_STREAM_PORT "stream_port"
+#define S_STREAM_AUTO "stream_auto" /* rate from the modulation settings */
+#define S_STREAM_RATE "stream_kbps"
 #define S_FILE "file"
 
 void register_datv_output();
@@ -59,7 +64,7 @@ std::string output_status(obs_output_t *output);
 
 struct RatePlan {
 	bool valid = false;
-	double channel = 0; /* net bit rate of the channel */
+	double channel = 0; /* net bit rate of the channel; 0 if we do not know the channel */
 	double mux = 0;     /* rate produced by the multiplexer */
 	int video = 0, audio = 0;
 	int rolloff_pct = 0;
@@ -73,5 +78,7 @@ struct FreqPlan {
 	std::string error;   /* empty if usable */
 };
 FreqPlan plan_frequency(obs_data_t *s);
+/* True if the stream rate is entered by hand, so the modulation settings are not used */
+bool stream_rate_by_hand(obs_data_t *s);
 /* A mode the F5OEO firmware is known to send badly, or empty */
 std::string firmware_warning(obs_data_t *s);
