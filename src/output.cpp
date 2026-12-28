@@ -43,10 +43,11 @@ static void phase_changed(bool failed = false)
 
 static const float IQ_RMS = 0.35f; /* leaves room for the peaks of the shaped signal */
 
-/* F5OEO firmware: our part of the channel, the firmware fills the rest with null
- * packets. The clocks of the PC and the Pluto differ, so near 100 % its queue
+/* A device that modulates our UDP stream (F5OEO firmware, or mode "stream"): our part
+ * of the channel, the device fills the rest with null packets. The clocks of the PC
+ * and the device differ, so near 100 % its queue
  * would grow until the picture breaks up. */
-static const double F5OEO_SHARE = 0.9;
+static const double UDP_SHARE = 0.9;
 
 void output_defaults(obs_data_t *s)
 {
@@ -82,6 +83,10 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_int(s, S_DELAY, 1000);
 	obs_data_set_default_string(s, S_HOST, "192.168.2.1");
 	obs_data_set_default_int(s, S_PORT, 8282);
+	obs_data_set_default_string(s, S_STREAM_HOST, "");
+	obs_data_set_default_int(s, S_STREAM_PORT, 1234);
+	obs_data_set_default_bool(s, S_STREAM_AUTO, true);
+	obs_data_set_default_int(s, S_STREAM_RATE, 400);
 }
 
 static bool is_dvbs(obs_data_t *s)
@@ -100,11 +105,20 @@ static dvbs2::Config modulation(obs_data_t *s)
 	return c;
 }
 
+bool stream_rate_by_hand(obs_data_t *s)
+{
+	return !strcmp(obs_data_get_string(s, S_MODE), "stream") && !obs_data_get_bool(s, S_STREAM_AUTO);
+}
+
 RatePlan plan_rates(obs_data_t *s)
 {
 	RatePlan p;
+	const std::string mode = obs_data_get_string(s, S_MODE);
 	const double symbol_rate = obs_data_get_int(s, S_SR) * 1000.0;
-	if (is_dvbs(s)) {
+	if (stream_rate_by_hand(s)) {
+		p.valid = true;
+		p.mux = obs_data_get_int(s, S_STREAM_RATE) * 1000.0;
+	} else if (is_dvbs(s)) {
 		const dvbs::Fec *fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
 		p.valid = fec != nullptr;
 		if (!p.valid)
@@ -119,12 +133,10 @@ RatePlan plan_rates(obs_data_t *s)
 		p.channel = c.ts_bitrate(symbol_rate);
 		p.rolloff_pct = c.rolloff_pct;
 	}
-	p.mux = p.channel;
-	if (!strcmp(obs_data_get_string(s, S_MODE), "udp")) {
-		if (!is_dvbs(s))
-			p.rolloff_pct = 20; /* the firmware's own filter */
-		p.mux *= F5OEO_SHARE;
-	}
+	if (p.channel > 0)
+		p.mux = p.channel * (mode == "udp" || mode == "stream" ? UDP_SHARE : 1);
+	if (mode == "udp" && !is_dvbs(s))
+		p.rolloff_pct = 20; /* the firmware's own filter */
 	p.audio = (int)obs_data_get_int(s, S_ARATE) * 1000;
 	const int fit = auto_video_bitrate(p.mux, p.audio, AudioEncoder::sample_rate_for(p.audio), (double)obs_data_get_int(s, S_FPS));
 	p.video = fit;
@@ -267,11 +279,11 @@ private:
 
 	/* settings for this run */
 	std::string mode, host, file, callsign, provider, warning;
-	bool use_dvbs = false;
+	bool use_dvbs = false, rate_by_hand = false;
 	dvbs2::Config mod_cfg;             /* DVB-S2 */
 	const dvbs::Fec *dvbs_fec = nullptr; /* DVB-S */
 	int symbol_rate = 0, port = 0;
-	const RadioInfo *radio = nullptr; /* null when writing a file */
+	const RadioInfo *radio = nullptr; /* null for a UDP stream or a file */
 	RadioTx::Config radio_cfg;
 	std::atomic<uint64_t> gaps{0}; /* in the signal, as far as the radio can tell */
 	F5oeoTx::Config f5oeo_cfg;
@@ -312,14 +324,20 @@ bool DatvOutput::start()
 	callsign = obs_data_get_string(s, S_CALL);
 	provider = obs_data_get_string(s, S_PROVIDER);
 	mode = obs_data_get_string(s, S_MODE);
-	host = obs_data_get_string(s, S_HOST);
+	const bool stream = mode == "stream";
+	host = obs_data_get_string(s, stream ? S_STREAM_HOST : S_HOST);
+	if (stream) { /* pasted addresses often have spaces around them */
+		host.erase(0, host.find_first_not_of(" \t"));
+		host.erase(host.find_last_not_of(" \t") + 1);
+	}
 	file = obs_data_get_string(s, S_FILE);
-	port = (int)obs_data_get_int(s, S_PORT);
+	port = (int)obs_data_get_int(s, stream ? S_STREAM_PORT : S_PORT);
 	symbol_rate = (int)obs_data_get_int(s, S_SR) * 1000;
 	use_dvbs = is_dvbs(s);
 	mod_cfg = modulation(s);
 	dvbs_fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
 	rates = plan_rates(s);
+	rate_by_hand = stream_rate_by_hand(s);
 	settled_gain = gain = obs_data_get_double(s, S_GAIN);
 	warning = firmware_warning(s);
 	delay_ms = (int)obs_data_get_int(s, S_DELAY);
@@ -371,7 +389,10 @@ bool DatvOutput::start()
 	else if (!size_ok)
 		err = "The picture size must look like 1280x720.";
 	else if (rates.video < 40000)
-		err = "Too little room for video. Use a higher symbol rate or FEC, or less audio.";
+		err = rate_by_hand ? "Too little room for video. Use a higher stream bitrate, or less audio."
+				   : "Too little room for video. Use a higher symbol rate or FEC, or less audio.";
+	else if (stream && host.empty())
+		err = "Enter the address of the device that receives the UDP stream.";
 	else if ((mode == "tsfile" || mode == "iqfile") && file.empty())
 		err = "Choose a file name first.";
 
@@ -665,7 +686,7 @@ bool DatvOutput::run_modulator(std::string &err)
 	return ok;
 }
 
-/* ---- transport stream path: F5OEO firmware (UDP) or TS file ---------------------------- */
+/* ---- transport stream path: F5OEO firmware, UDP stream or TS file ---------------- */
 
 #ifdef _WIN32
 typedef SOCKET socket_t;
@@ -681,8 +702,10 @@ bool DatvOutput::run_ts(std::string &err)
 	socket_t sock = INVALID_SOCKET;
 	struct addrinfo *ai = nullptr;
 	FILE *f = nullptr;
-	const bool udp = mode == "udp";
+	const bool pluto = mode == "udp"; /* the F5OEO firmware, which we control */
+	const bool udp = pluto || mode == "stream";
 	if (udp) {
+		const std::string address = pluto ? f5oeo->address() : host;
 #ifdef _WIN32
 		WSADATA wsa;
 		WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -690,7 +713,7 @@ bool DatvOutput::run_ts(std::string &err)
 		struct addrinfo hints = {};
 		hints.ai_socktype = SOCK_DGRAM;
 		hints.ai_family = AF_INET;
-		if (getaddrinfo(f5oeo->address().c_str(), std::to_string(port).c_str(), &hints, &ai) || !ai) {
+		if (getaddrinfo(address.c_str(), std::to_string(port).c_str(), &hints, &ai) || !ai) {
 			err = "Cannot resolve " + host;
 			return false;
 		}
@@ -700,7 +723,7 @@ bool DatvOutput::run_ts(std::string &err)
 			err = "Cannot open a UDP socket";
 			return false;
 		}
-		plog(LOG_INFO, "Sending %.1f kbit/s TS to udp://%s:%d", rates.mux / 1e3, f5oeo->address().c_str(), port);
+		plog(LOG_INFO, "Sending %.1f kbit/s TS to udp://%s:%d", rates.mux / 1e3, address.c_str(), port);
 	} else {
 		f = create_file(file);
 		if (!f) {
@@ -710,8 +733,8 @@ bool DatvOutput::run_ts(std::string &err)
 	}
 	const auto t0 = Clock::now();
 	started = t0;
-	if (!udp) {
-		set_state("Writing TS file");
+	if (!pluto) {
+		set_state(udp ? "SENDING UDP to " + host + ":" + std::to_string(port) : "Writing TS file");
 		on_air = true;
 		phase_changed();
 	}
@@ -734,7 +757,7 @@ bool DatvOutput::run_ts(std::string &err)
 			ok = false;
 			break;
 		}
-		if (udp && Clock::now() >= next_check) {
+		if (pluto && Clock::now() >= next_check) {
 			next_check = Clock::now() + std::chrono::milliseconds(100);
 			if (on_air) {
 				if (!f5oeo->healthy(err)) {
@@ -777,7 +800,7 @@ bool DatvOutput::run_ts(std::string &err)
 			ok = false;
 		}
 	}
-	if (udp) {
+	if (pluto) {
 		f5oeo->abandon();
 		if (keying.valid())
 			keying.wait();
@@ -786,6 +809,8 @@ bool DatvOutput::run_ts(std::string &err)
 			err = off_err;
 			ok = false;
 		}
+	}
+	if (udp) {
 		close_socket(sock);
 		freeaddrinfo(ai);
 	} else {
@@ -814,8 +839,12 @@ bool DatvOutput::transmit(std::string &err, int &code)
 	mux.reset(new TsMux(mc));
 
 	const dvbs2::ModCod *m = use_dvbs ? nullptr : dvbs2::find_modcod(mod_cfg.modcod);
-	plog(LOG_INFO, "%s %s %s, %d kS/s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
-	     m ? "DVB-S2" : "DVB-S", m ? m->modulation : "QPSK", m ? m->fec : dvbs_fec->name, symbol_rate / 1000, rates.mux / 1e3, rates.video / 1000,
+	char channel[80] = "Rate set by hand"; /* the FEC may not even be valid then */
+	if (!rate_by_hand)
+		snprintf(channel, sizeof(channel), "%s %s %s, %d kS/s", m ? "DVB-S2" : "DVB-S", m ? m->modulation : "QPSK",
+			 m ? m->fec : dvbs_fec->name, symbol_rate / 1000);
+	plog(LOG_INFO, "%s, TS %.1f kbit/s, video %d kbit/s %dx%d@%d (%s), audio %d kbit/s",
+	     channel, rates.mux / 1e3, rates.video / 1000,
 	     vcfg.width, vcfg.height, vcfg.fps, venc->codec_name(), rates.audio / 1000);
 
 	struct video_scale_info vi = {};
