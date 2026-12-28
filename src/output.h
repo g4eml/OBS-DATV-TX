@@ -4,15 +4,17 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
 /* Setting names, shared by the output and the control window */
 #define S_CALL "callsign"
 #define S_PROVIDER "provider"
-#define S_MODE "mode" /* pluto, udp, tsfile, iqfile */
+#define S_MODE "mode" /* pluto, udp, hackrf (see radio.cpp), tsfile, iqfile */
 #define S_URI "uri"
+#define S_HACKRF_SERIAL "hackrf_serial"
+#define S_HACKRF_AMP "hackrf_amp"
 #define S_CHANNEL "channel"
 #define S_FREQ "freq_mhz"
 #define S_UPCONV "upconverter" /* none, below, above (where the LO is) */
@@ -65,7 +67,7 @@ struct RatePlan {
 RatePlan plan_rates(obs_data_t *s);
 
 struct FreqPlan {
-	double air = 0, pluto = 0; /* MHz */
+	double air = 0, radio = 0; /* MHz, on the air and at the output of the radio */
 	bool converted = false;
 	bool invert = false; /* LO above the output mirrors the spectrum */
 	std::string error;   /* empty if usable */

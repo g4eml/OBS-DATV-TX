@@ -2,10 +2,10 @@
 
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
-ADALM-Pluto. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
+ADALM-Pluto or a HackRF One. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
 standard firmware (F5OEO PlutoDVB2 firmware also possible; old F5OEO
 versions only take RTMP and are not supported) and libiio 0.26. More
-transmitters may be added, hence the general name.
+transmitters will be added one at a time, hence the general name: see `src/radio.h`.
 
 This software keys a real transmitter. Never weaken the order in "Transmitter
 rules", and say plainly what was tested on hardware and what was only emulated.
@@ -19,6 +19,8 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run.sh '{"standard":"DVB-S","fec":"3/4"}'       # DVB-S
     ./test/run-f5oeo.sh       # F5OEO mode: real MQTT broker, simulated firmware
     ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
+    ./test/run-hackrf-sim.sh  # simulated HackRF; 4th argument: a fault, see fake_hackrf.c
+    ./test/run-hackrf.sh      # REAL HackRF, TRANSMITS: 40 dB into a Pluto's RX. See the script
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
@@ -40,6 +42,9 @@ and update "What has been tested" in the README honestly.
 | `src/tsmux.cpp` | Transport stream multiplexer, pulled by the modulator |
 | `src/dvbs2.cpp` | DVB-S2 modulator and pulse shaping; `ldpc_tables.h` are standard tables |
 | `src/dvbs.cpp` | DVB-S modulator; shares the pulse shaping in `dvbs2.cpp` |
+| `src/radio.cpp` | Table of radios (range, levels) and the `RadioTx` interface for those that take samples |
+| `src/dynlib.cpp` | Loading libraries at run time |
+| `src/hackrf.cpp` | HackRF One control; libhackrf loaded at run time |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
 | `src/controls_button.cpp` | Button in the OBS Controls panel |
@@ -49,6 +54,9 @@ and update "What has been tested" in the README honestly.
 
 - Set the attenuator to -89.75 dB before tuning: retuning runs calibrations that
   would be radiated. Open it only after valid signal reaches the DAC.
+- HackRF: no attenuator and no PTT. Tune with the transmit path off, start with gain 0,
+  amplifier off and silence, raise the gain only when signal has reached USB
+  (`signal_present()`). On stop: gain 0, amplifier off, transmit off.
 - F5OEO mode: the same order by MQTT, each step confirmed by the firmware. Its
   `tx/mute` is LO power-down, and PTT follows it, so both change together. The last
   will on the connection mutes the Pluto if we vanish: never connect without it.
@@ -129,6 +137,16 @@ and update "What has been tested" in the README honestly.
   refusal: other firmware versions may be better.
 - The simulator only knows what we have read or seen. Try new commands on a real
   Pluto one by one, muted.
+- HackRF: a thin USB cable made its transmit input jam (transfers accepted by libhackrf,
+  `m4_count` stays 0) or all commands fail. It survives closing and opening. `hackrf_reset()`
+  clears the first, only a port reset or replugging the second. `open()` checks that
+  samples flow and resets once. On the air a jam stops with an error.
+- `hackrf_stop_tx()` does nothing in a process that did not start it; closing does send
+  "off". That is why `connect()` opens, silences, closes and opens again.
+- HackRF needs at least 8 MS/s: its narrowest filter is 1.75 MHz.
+- The HackRF test runs natively on Windows, started from WSL: `winhost.cpp` loads the
+  Windows DLL in the OBS libraries without the OBS window, from a copy in %TEMP%.
+  leandvb often does not lock on short recordings; `measure.py` gives the MER.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
   provides one and logs the commands.
@@ -176,7 +194,13 @@ Version 1.0.0 is 0.9.3 with the Pluto address and UDP port directly below "Send 
 The user reports 1.0.0 "tested working OK on Windows OBS", without saying which firmware,
 rates or functions.
 
-Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
+Version 1.1.0 adds the HackRF One and puts the Pluto behind `RadioTx`. Tested by us with a
+HackRF One through 40 dB into a Pluto, natively on Windows but without the OBS window; see
+the README. After the process was killed on the air, the modulation stopped, a carrier 43 dB
+down stayed, and Windows kept the dead process and the HackRF until it was unplugged (seen
+both times it was tried). Pluto modes: emulator only since the change.
+
+Not yet confirmed on hardware: the HackRF in Windows OBS, 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

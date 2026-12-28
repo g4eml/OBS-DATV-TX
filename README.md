@@ -1,7 +1,7 @@
 # DATV Tx for OBS Studio
 
 Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
-sound, in DVB-S2 or DVB-S to an ADALM-Pluto. The defaults are DVB-S2, 333 kS/s,
+sound, in DVB-S2 or DVB-S to an ADALM-Pluto or a HackRF One. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
 You need an amateur licence that covers the frequency you use.
@@ -13,6 +13,9 @@ You need an amateur licence that covers the frequency you use.
    `C:\ProgramData\obs-studio\plugins\` (create `plugins` if needed). You should
    end up with
    `C:\ProgramData\obs-studio\plugins\datv-tx\datv-tx.dll`.
+For a **HackRF One** that is all: the library it needs is included, and Windows
+installs its driver by itself. For a **Pluto**:
+
 3. Install the Pluto USB driver from Analog Devices.
 4. Install **libiio** for Windows from the releases page of
    github.com/analogdevicesinc/libiio. Either 0.26 / 0.25 or 1.0 works.
@@ -46,6 +49,7 @@ Restart OBS and open **Tools > DATV Tx**.
 - If the Pluto is not found over USB, unplug it and plug it in again after
   installing `libiio-utils`: the rule that gives normal users access needs it. Or
   use the network: set the Pluto address to `ip:192.168.2.1`.
+- For a HackRF, install the packages `libhackrf0` and `hackrf`, and plug it in again.
 - x265, a software encoder, is used by default. If the PC is too slow for it, set
   Encoder effort to "Fast", choose a smaller picture, or use H.264.
 
@@ -64,11 +68,12 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
      port 8282 and the Pluto modulates it. All settings are controlled from the OBS Plugin.
      See "F5OEO PlutoDVB2 firmware" below.
      Old versions of the F5OEO firmware that only accept RTMP do not work.
+   - **HackRF One**: the plugin does the modulation itself. See "HackRF One" below.
    - **Test: transport stream file**: no radio. Play the result in VLC.
 3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
    air**.
    If you use an up-converter, choose where its LO is and enter the LO frequency.
-   The Pluto is then tuned to the difference: with the LO below, on-air minus LO;
+   The radio is then tuned to the difference: with the LO below, on-air minus LO;
    with the LO above, LO minus on-air, and the spectrum is inverted to cancel the
    inversion in the converter. The window shows both frequencies. Example: 2409.25
    MHz with an LO of 1968 MHz puts the Pluto on 441.25 MHz. Enter the measured LO
@@ -96,7 +101,18 @@ leave more room for video but need a stronger signal. If you change the
 standard or modulation and it does not have the chosen FEC, the nearest lower one
 is selected, or the lowest if there is none. 9/10 needs normal frames.
 
-**4000 kS/s is experimental.** It has been used with the F5OEO PlutoDVB2 firmware,
+**HackRF One**
+- Leave the serial number empty unless you have more than one HackRF.
+- The output level goes from -47 to 0 dB in steps of 1 dB. The RF amplifier adds
+  about 11 dB and is off unless you tick it. Try without it first.
+- It has no PTT output, so an external amplifier needs another way to be switched.
+- All symbol rates work over USB, also 4000 kS/s.
+- Use a short, good USB cable, plugged straight into the computer. With a thin cable
+  the HackRF stopped now and then in our tests.
+- Its frequency can be off by some kHz, more at higher frequencies. For narrow
+  signals on 13 cm, measure it, or feed 10 MHz into CLKIN.
+
+**4000 kS/s is experimental with a Pluto.** It has been used with the F5OEO PlutoDVB2 firmware,
 but not with the standard firmware on a real radio. It is about
 4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
 standard firmware. There are two ways:
@@ -164,13 +180,19 @@ voltage logic signal and needs a transistor or optocoupler.
   released, then the local oscillator is switched off.
 - If OBS crashes or the cable is pulled, none of that can happen. Do not
   leave a power amplifier unattended.
+- If OBS crashes with a HackRF on the air, the picture signal stops at once, but a weak
+  carrier stays (43 dB below the signal in our test at 437 MHz) until you unplug the
+  HackRF. Windows also keeps it from being used again until then ("No HackRF
+  found").
 - With the F5OEO PlutoDVB2 firmware the Pluto is asked to switch itself off in that
   case: at once if OBS crashes, after about 6 seconds if the connection is lost.
   The first was tested on a real Pluto+, the second only on a simulated one. Do not
   rely on it.
+- The HackRF has no attenuator. It is tuned with its transmitter off, starts at its
+  lowest gain with the amplifier off, and goes back to that before it is switched off.
 - The Pluto itself may radiate a little when it is powered up. Switch the
   amplifier on after it.
-- The Pluto's output is not filtered. Use a suitable band-pass filter before an
+- The outputs of the Pluto and the HackRF are not filtered. Use a suitable band-pass filter before an
   amplifier.
 
 ## If something goes wrong
@@ -186,6 +208,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | No working H.265 encoder | Update the graphics driver, choose the encoder by hand, or use H.264 |
 | "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
+| "The HackRF does not respond" | Unplug it and plug it in again. If it comes back, use another cable or USB port |
+| "The signal was interrupted" | Close other programs, or move the HackRF to another USB port |
 | "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
 
 ## What has been tested
@@ -245,8 +269,19 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - Version 1.0.0: works in Windows OBS, reported by the same user. In detail, the status
   that updates itself and level changes typed on the air were tested in OBS 30 on Linux
   with the emulated Pluto and the simulated F5OEO firmware.
+- Version 1.1.0, HackRF One (firmware 2024.02.1): the Windows plugin in the OBS 33.0.3
+  libraries on Windows, without the OBS window, through 40 dB into the receiver of a
+  Pluto, decoded by leandvb without packet errors. DVB-S2 at 125, 333, 1000, 2000 and
+  4000 kS/s and 8PSK at 500 and 1000 kS/s, DVB-S at 1000 kS/s, all on 437 MHz; 333 kS/s also on 1249,
+  2409.25 and 3400 MHz. These were short recordings. 5 minutes at 1000 kS/s ran without
+  an interruption. The modulation error ratio was 26 to 29 dB at 333 kS/s, also at
+  full level with the amplifier on, and 23 dB at 4000 kS/s. Carrier leakage was 27 dB or
+  more below the signal. The window was
+  only checked in OBS 30 on Linux, with a simulated HackRF.
+- The Pluto and F5OEO modes of 1.1.0: on the emulator and the simulator only.
 
-Not tested: 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
+Not tested: the HackRF in the complete Windows OBS, on Linux or into a real receiver, and
+runs longer than 5 minutes with it; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
 up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
@@ -256,10 +291,12 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 
     ./setup-dev.sh            # once
     ./test/run.sh             # end-to-end test with an emulated Pluto
+    ./test/run-hackrf-sim.sh  # the same with a simulated HackRF
     ./package-windows.sh      # Windows zip in dist/
 
 `CLAUDE.md` describes the design and the pitfalls.
 
 ## Licence
 
-GPL-3.0-or-later. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.
+GPL-3.0-or-later. The Windows package contains libhackrf (BSD) and libusb (LGPL),
+see `LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.

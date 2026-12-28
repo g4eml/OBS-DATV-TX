@@ -4,34 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #pragma once
-#include <cstddef>
-#include <cstdint>
-#include <string>
+#include "radio.h"
 
-class PlutoTx {
+class PlutoTx : public RadioTx {
 public:
-	struct Config {
-		std::string uri = "auto"; /* auto, usb:, ip:192.168.2.1 ... */
-		double freq_hz = 0;
-		long long sample_rate = 0;
-		long long rf_bandwidth = 0;
-		size_t buffer_samples = 0;
-		bool gpo0_ptt = false;
-		std::string libiio_dir; /* extra place to look for the library */
-	};
-	~PlutoTx() { close(); }
-	/* Configures the radio with the output fully attenuated. */
-	bool open(const Config &cfg, std::string &err);
-	/* Blocks until the radio has room. count is I/Q pairs = buffer_samples */
-	bool write(const int16_t *iq, size_t count, std::string &err);
-	/* PTT on, then output gain in dB, 0 is maximum */
-	bool key(double gain_db, std::string &err);
-	bool set_gain(double gain_db);
+	~PlutoTx() override { close(); }
+	int samples_per_symbol(int symbol_rate) const override;
+	bool open(const Config &cfg, std::string &err) override;
+	bool write(const int16_t *iq, size_t count, std::string &err) override;
+	bool signal_present() const override { return writes_ >= 3; }
+	bool key(double gain_db, std::string &err) override;
+	bool set_gain(double gain_db) override;
 	/* Full attenuation, PTT off, LO off, disconnect */
-	void close();
-	const std::string &uri() const { return uri_; }
-	/* Version and file of the loaded libiio, for the log */
-	static std::string library();
+	void close() override;
+	std::string device() const override { return "Pluto at " + uri_; }
+	std::string library() const override;
 
 private:
 	void *ctx_ = nullptr, *phy_ = nullptr, *dds_ = nullptr, *buf_ = nullptr;
@@ -39,4 +26,5 @@ private:
 	std::string uri_;
 	bool ptt_ = false;
 	size_t capacity_ = 0;
+	uint64_t writes_ = 0;
 };
