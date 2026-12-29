@@ -1,4 +1,5 @@
-"""measure.py in.iq out.iq rate symbol_rate rolloff bits_per_symbol
+"""measure.py in.iq out.iq rate symbol_rate rolloff bits_per_symbol receiver_offset
+receiver_offset: how far above the signal the receiver was tuned, in Hz.
 Measures a recording of a QPSK (2) or 8PSK (3) signal: spectrum, carrier error and
 modulation error ratio (MER). Writes it at the level and centre leandvb wants, and a
 mirrored copy, which must not decode."""
@@ -6,6 +7,7 @@ import sys
 import numpy as np
 fs, sr, ro = map(float, sys.argv[3:6])
 order = 2 ** int(sys.argv[6])
+offset = float(sys.argv[7])
 d = np.fromfile(sys.argv[1], np.int16).astype(np.float32)
 x = (d[::2] + 1j * d[1::2]).astype(np.complex64)
 x /= np.sqrt(np.mean(np.abs(x) ** 2)) + 1e-9
@@ -69,10 +71,16 @@ for b in range(20, len(z) // (B * osr) - 20):
 g = f - centre
 inside = p[(abs(g) < sr * (1 - ro) / 2 * .9) & (abs(f) > 5 * fs / N)].mean()
 outside = p[(abs(g) > sr * (1 + ro) / 2 * 1.15) & (abs(g) < sr * .95)].mean()
-leak = p[abs(f) < 3 * fs / N].sum() - 5 * inside
+# What is left of the transmitter's carrier: a line in the middle of the signal
+c = shift(x, centre)
+n = 1 << (len(c).bit_length() - 1)
+S = np.abs(np.fft.fft(c[:n] * np.hanning(n))) ** 2 / n / n / .375 / np.mean(np.abs(c[:n]) ** 2)
+at = np.arange(-int(300 * n / fs), int(300 * n / fs) + 1)
+top = at[S[at].argmax()]
+line, around = S[top - 1:top + 2].sum(), 3 * np.median(S[at]) / .69
 print('MER %.1f dB (worst block %.1f), %.1f dB over the noise beside it, carrier leakage %s, frequency error %.2f kHz' % (
     -db(np.mean(mer)), -db(np.max(mer)), db(inside / outside),
-    '%.0f dB below the signal' % db(inside * sr / (fs / N) / leak) if leak > 0 else 'not visible', centre / 1e3))
+    '%.0f dB below the signal' % -db(line) if line > 8 * around else 'below %.0f dB' % db(8 * around), (centre + offset) / 1e3))
 y = shift(x, centre) * 6000
 for name, w in ((sys.argv[2], y), (sys.argv[2] + '.mirrored', y.conj())):
     o = np.empty(2 * len(w), np.float32)

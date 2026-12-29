@@ -1,7 +1,7 @@
 # DATV Tx for OBS Studio
 
 Sends the OBS programme output (picture and sound) as H.265 or H.264, with AAC
-sound, in DVB-S2 or DVB-S to an ADALM-Pluto or a HackRF One. It can also send the
+sound, in DVB-S2 or DVB-S to an ADALM-Pluto, a HackRF One or a LimeSDR Mini. It can also send the
 transport stream by UDP to another device that does the modulation. The defaults are DVB-S2, 333 kS/s,
 QPSK 2/3, roll-off 0.20.
 
@@ -15,7 +15,20 @@ You need an amateur licence that covers the frequency you use.
    end up with
    `C:\ProgramData\obs-studio\plugins\datv-tx\datv-tx.dll`.
 For a **HackRF One** that is all: the library it needs is included, and Windows
-installs its driver by itself. For a **Pluto**:
+installs its driver by itself.
+
+For a **LimeSDR Mini** the library is included too, but the driver has to be changed once.
+The plugin needs the **WinUSB** or **libusbK** driver, not the FTDI D3XX driver that Windows
+usually installs for it:
+
+- Plug in the LimeSDR Mini and start Zadig (zadig.akeo.ie).
+- Choose **Options > List All Devices** and select the LimeSDR Mini (it may be called FT601,
+  USB ID 0403:601F). If two interfaces are listed, take the composite device or do both.
+- Choose WinUSB or libusbK and press the button to replace the driver.
+- Programs that need the FTDI driver, such as some versions of LimeSuiteGUI, then no longer
+  find it. To go back, uninstall the device with its driver in the Device Manager and plug it in again.
+
+For a **Pluto**:
 
 3. Install the Pluto USB driver from Analog Devices.
 4. Install **libiio** for Windows from the releases page of
@@ -51,6 +64,7 @@ Restart OBS and open **Tools > DATV Tx**.
   installing `libiio-utils`: the rule that gives normal users access needs it. Or
   use the network: set the Pluto address to `ip:192.168.2.1`.
 - For a HackRF, install the packages `libhackrf0` and `hackrf`, and plug it in again.
+- For a LimeSDR Mini, install the packages `limesuite` and `limesuite-udev`, and plug it in again.
 - x265, a software encoder, is used by default. If the PC is too slow for it, set
   Encoder effort to "Fast", choose a smaller picture, or use H.264.
 
@@ -70,6 +84,7 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
      See "F5OEO PlutoDVB2 firmware" below.
      Old versions of the F5OEO firmware that only accept RTMP do not work.
    - **HackRF One**: the plugin does the modulation itself. See "HackRF One" below.
+   - **LimeSDR Mini**: the plugin does the modulation itself. See "LimeSDR Mini" below.
    - **UDP stream to another device**: the plugin sends a transport stream and controls
      nothing else. See "UDP stream to another device" below.
    - **Test: transport stream file**: no radio. Play the result in VLC.
@@ -116,7 +131,18 @@ is selected, or the lowest if there is none. 9/10 needs normal frames.
 - Its frequency can be off by some kHz, more at higher frequencies. For narrow
   signals on 13 cm, measure it, or feed 10 MHz into CLKIN.
 
-**4000 kS/s** works with the HackRF One and with a Pluto that has the F5OEO PlutoDVB2
+**LimeSDR Mini**
+- Leave the serial number empty unless you have more than one.
+- Starting takes about 5 seconds, because it calibrates itself. **Some of the calibration
+  signal comes out of the antenna socket.** See "Transmitter safety".
+- The output level goes from -52 to 0 dB, in steps of 1 dB down to -10 and 2 dB below that.
+- "Drive GPIO0 high" gives a PTT signal on GPIO0. It goes high only after the calibration,
+  when the signal is there. It is a low voltage logic signal and needs a transistor or optocoupler.
+- The signal is very clean up to 1.3 GHz, good on 2.4 GHz, and poor above 3 GHz, because the
+  Lime's oscillator is disturbed by its own signal. Use QPSK with a low FEC there.
+- All symbol rates work over USB 3, also 4000 kS/s.
+
+**4000 kS/s** works with the HackRF One, the LimeSDR Mini and with a Pluto that has the F5OEO PlutoDVB2
 firmware. With the standard Pluto firmware it is still experimental: it has not been
 tested on a real radio. It is about 4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
 standard firmware. There are two ways to use it with a Pluto:
@@ -203,15 +229,25 @@ voltage logic signal and needs a transistor or optocoupler.
   carrier stays (43 dB below the signal in our test at 437 MHz) until you unplug the
   HackRF. Windows also keeps it from being used again until then ("No HackRF
   found").
+- **LimeSDR Mini: do not let an amplifier come on before the transmission has started.** While
+  it starts, some of its calibration signal comes out. In our measurements it was 35 dB or
+  more below full output on 437 and 2409 MHz, but only about 19 dB below on 3400 MHz, whatever output
+  level is set. An amplifier switched by GPIO0 is safe, because GPIO0 goes high only after that.
+  An amplifier that switches itself on when it senses a signal may not be.
+- If OBS crashes with a LimeSDR Mini on the air, the picture signal stops at once, but a weak
+  carrier (45 dB below the signal in our test at 437 MHz) stays, and **GPIO0 stays high**, until
+  you start again or unplug it.
 - With the F5OEO PlutoDVB2 firmware the Pluto is asked to switch itself off in that
   case: at once if OBS crashes, after about 6 seconds if the connection is lost.
   The first was tested on a real Pluto+, the second only on a simulated one. Do not
   rely on it.
 - The HackRF has no attenuator. It is tuned with its transmitter off, starts at its
   lowest gain with the amplifier off, and goes back to that before it is switched off.
+- The LimeSDR Mini is set to its lowest output level before its transmitter is switched on, and
+  again before it is switched off.
 - The Pluto itself may radiate a little when it is powered up. Switch the
   amplifier on after it.
-- The outputs of the Pluto and the HackRF are not filtered. Use a suitable band-pass filter before an
+- The outputs of the Pluto, the HackRF and the LimeSDR Mini are not filtered. Use a suitable band-pass filter before an
   amplifier.
 
 ## If something goes wrong
@@ -228,7 +264,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | "Encoder skips" rises | Encoder effort "Fast", or a smaller picture |
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
 | "The HackRF does not respond" | Unplug it and plug it in again. If it comes back, use another cable or USB port |
-| "The signal was interrupted" | Close other programs, or move the HackRF to another USB port |
+| "The signal was interrupted" | Close other programs, or move the radio to another USB port |
+| "No LimeSDR Mini found", or "it has the wrong driver" | Install the WinUSB or libusbK driver with Zadig (see Install). Close other programs that use the Lime |
 | "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
 
 ## What has been tested
@@ -313,8 +350,21 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   The Controls panel button with its gear: seen in OBS 30 on Linux, and clicked in a copy of the
   panel with the Windows Qt libraries and theme of OBS 33, but not in the complete Windows OBS.
 - Version 1.2.1: works in Windows OBS, reported by the same user.
+- Version 1.3.0, LimeSDR Mini (hardware 1.2, gateware 1.30, libusbK driver, USB 3): the Windows
+  plugin in the OBS 33.0.3 libraries on Windows, without the OBS window, through 40 dB into the
+  receiver of a Pluto+, decoded by leandvb without packet errors. On 437 MHz DVB-S2 at 125, 333,
+  1000, 2000 and 4000 kS/s, 8PSK at 500 kS/s, and DVB-S at 1000 kS/s; 333 kS/s also on 146.5,
+  1249, 2409.25 and 3400 MHz, and 8PSK at 1000 kS/s on 2409.25 MHz. The modulation
+  error ratio at 333 kS/s was 35 dB on 146.5 and 437 MHz, 29 dB on 1249, 23 dB on 2409, and 10 dB
+  on 3400 MHz. These were short recordings, and leandvb did not lock to all of them, also not
+  to some of the cleanest. 5 minutes at 1000 kS/s
+  and 1 minute at 4000 kS/s ran without an interruption.
+  Start, stop and a crash on the air were watched on the receiver. In OBS 30 on Linux, with the
+  window: a simulated LimeSDR Mini only.
+- The Pluto, F5OEO and HackRF modes of 1.3.0: on the emulator and the simulators only.
 
-Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
+Not tested: a LimeSDR Mini in the complete Windows OBS or on Linux, a LimeSDR Mini 2, a LimeSDR
+Mini with the WinUSB driver, its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
@@ -324,7 +374,8 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 
     ./setup-dev.sh            # once
     ./test/run.sh             # end-to-end test with an emulated Pluto
-    ./test/run-hackrf-sim.sh  # the same with a simulated HackRF
+    ./test/run-radio-sim.sh hackrf  # the same with a simulated HackRF
+    ./test/run-radio-sim.sh lime    # and with a simulated LimeSDR Mini
     ./test/run-stream.sh      # the UDP stream to another device
     ./package-windows.sh      # Windows zip in dist/
 
@@ -332,5 +383,5 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 
 ## Licence
 
-GPL-3.0-or-later. The Windows package contains libhackrf (BSD) and libusb (LGPL),
-see `LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.
+GPL-3.0-or-later. The Windows package contains libhackrf (BSD), LimeSuite (Apache 2.0)
+and libusb (LGPL), see `LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.

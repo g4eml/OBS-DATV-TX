@@ -25,12 +25,12 @@ const RadioInfo *radio_info(const std::string &mode);
 class RadioTx {
 public:
 	struct Config {
-		std::string address; /* Pluto: auto, usb:, ip:... HackRF: serial number or empty */
+		std::string address; /* Pluto: auto, usb:, ip:... others: serial number or empty */
 		double freq_hz = 0;
 		int symbol_rate = 0;
 		long long sample_rate = 0;
 		size_t buffer_samples = 0;
-		bool ptt = false; /* Pluto: GPO0 */
+		bool ptt = false; /* Pluto: GPO0, LimeSDR Mini: GPIO0 */
 		bool amp = false; /* HackRF: the RF amplifier */
 		std::string library_dir; /* extra place to look for the library */
 	};

@@ -4,17 +4,18 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "1.2.1"
+#define VERSION "1.3.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 
 /* Setting names, shared by the output and the control window */
 #define S_CALL "callsign"
 #define S_PROVIDER "provider"
-#define S_MODE "mode" /* pluto, udp (F5OEO firmware), hackrf (see radio.cpp), stream, tsfile, iqfile */
+#define S_MODE "mode" /* pluto, udp (F5OEO firmware), hackrf, lime (see radio.cpp), stream, tsfile, iqfile */
 #define S_URI "uri"
 #define S_HACKRF_SERIAL "hackrf_serial"
 #define S_HACKRF_AMP "hackrf_amp"
+#define S_LIME_SERIAL "lime_serial"
 #define S_CHANNEL "channel"
 #define S_FREQ "freq_mhz"
 #define S_UPCONV "upconverter" /* none, below, above (where the LO is) */

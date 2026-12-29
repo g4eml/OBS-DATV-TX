@@ -1,5 +1,5 @@
 /* Runs the Windows plugin in the OBS libraries without the OBS window, so that a
- * radio on the USB port of a Windows PC can be tested from WSL. test/run-hackrf.sh
+ * radio on the USB port of a Windows PC can be tested from WSL. test/run-radio.sh
  * builds and starts it, in deps/obs-win/bin/64bit.
  *   winhost plugin.dll plugin_data_dir settings.json seconds [crash]
  * "crash" ends the process on the air, without any clean-up. */

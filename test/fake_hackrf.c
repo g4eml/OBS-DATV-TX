@@ -1,7 +1,7 @@
-/* A libhackrf that simulates a HackRF One, for test/run-hackrf-sim.sh. It writes the
- * samples to $FAKE_HACKRF/air.s8 at the right speed and the commands, with the time,
- * to $FAKE_HACKRF/commands.log.
- * FAKE_HACKRF_FAULT: jam (no samples until a reset), dead (commands fail),
+/* A libhackrf that simulates a HackRF One, for test/run-radio-sim.sh. It writes the
+ * samples to $FAKE_RADIO/air.s8 at the right speed and the commands, with the time,
+ * to $FAKE_RADIO/commands.log.
+ * FAKE_RADIO_FAULT: jam (no samples until a reset), dead (commands fail),
  * stall (samples stop after 5 s), absent */
 #include <pthread.h>
 #include <stdarg.h>
@@ -41,7 +41,7 @@ static void note(const char *f, ...)
 }
 static bool fault(const char *n)
 {
-	const char *f = getenv("FAKE_HACKRF_FAULT");
+	const char *f = getenv("FAKE_RADIO_FAULT");
 	return f && !strcmp(f, n);
 }
 static int command(const char *name, double v)
@@ -80,7 +80,7 @@ static void *stream(void *u)
 int hackrf_init(void)
 {
 	char p[1000];
-	const char *d = getenv("FAKE_HACKRF");
+	const char *d = getenv("FAKE_RADIO");
 	static bool first = true;
 	snprintf(p, sizeof(p), "%s/commands.log", d);
 	log_file = fopen(p, first ? "w" : "a");

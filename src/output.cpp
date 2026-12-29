@@ -57,6 +57,7 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_string(s, S_URI, "auto");
 	obs_data_set_default_string(s, S_HACKRF_SERIAL, "");
 	obs_data_set_default_bool(s, S_HACKRF_AMP, false);
+	obs_data_set_default_string(s, S_LIME_SERIAL, "");
 	obs_data_set_default_double(s, S_CHANNEL, 2409.25);
 	obs_data_set_default_double(s, S_FREQ, 437.0);
 	obs_data_set_default_string(s, S_UPCONV, "none");
@@ -345,14 +346,14 @@ bool DatvOutput::start()
 
 	radio = radio_info(mode);
 	radio_cfg = {};
-	const bool hackrf = mode == "hackrf";
-	radio_cfg.address = obs_data_get_string(s, hackrf ? S_HACKRF_SERIAL : S_URI);
+	const bool hackrf = mode == "hackrf", lime = mode == "lime";
+	radio_cfg.address = obs_data_get_string(s, hackrf ? S_HACKRF_SERIAL : lime ? S_LIME_SERIAL : S_URI);
 	freq = plan_frequency(s);
 	radio_cfg.freq_hz = freq.radio * 1e6;
 	radio_cfg.symbol_rate = symbol_rate;
 	radio_cfg.ptt = obs_data_get_bool(s, S_PTT);
 	radio_cfg.amp = obs_data_get_bool(s, S_HACKRF_AMP);
-	if (char *dir = obs_module_file(hackrf ? "hackrf" : "libiio")) {
+	if (char *dir = obs_module_file(hackrf ? "hackrf" : lime ? "lime" : "libiio")) {
 		radio_cfg.library_dir = dir;
 		bfree(dir);
 	}

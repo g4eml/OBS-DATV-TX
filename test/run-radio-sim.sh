@@ -1,15 +1,17 @@
 #!/bin/bash
-# HackRF mode without a HackRF: real OBS -> plugin -> simulated libhackrf -> receiver.
-#   test/run-hackrf-sim.sh ['{"extra":"settings"}'] [symbol rate in S/s] [samples per symbol] [fault]
-# fault: see test/fake_hackrf.c. Runs beside test/run.sh, with its own files.
+# HackRF or LimeSDR Mini without the radio: real OBS -> plugin -> simulated library -> receiver.
+#   test/run-radio-sim.sh hackrf|lime ['{"extra":"settings"}'] [symbol rate in S/s] [samples per symbol] [fault]
+# fault: see test/fake_hackrf.c and fake_lime.c. Runs beside test/run.sh, with its own files.
 set -e
 cd "$(dirname "$0")/.."
-D=$PWD/deps; EXTRA=${1:-"{}"}; SR=${2:-333000}; OSR=${3:-25}; export FAKE_HACKRF_FAULT=$4; RATE=$((SR * OSR))
-T=$D/run-hackrf-sim$4; C=$T/config/obs-studio
+D=$PWD/deps; R=$1; EXTRA=${2:-"{}"}; SR=${3:-333000}; export FAKE_RADIO_FAULT=$5
+case $R in hackrf) SO=libhackrf.so.0; OSR=${4:-25};; lime) SO=libLimeSuite.so.23.11-1; OSR=${4:-7};; *) echo "Which radio? hackrf or lime"; exit 1;; esac
+RATE=$((SR * OSR))
+T=$D/run-$R-sim$5; C=$T/config/obs-studio
 [ -n "$NO_BUILD" ] || { cmake -B build > /dev/null && cmake --build build -j"$(nproc)" | tail -1; }
 rm -rf "$T"; mkdir -p "$T/lib" "$T/xdg" "$C/plugins/datv-tx/bin/64bit" "$C/basic/scenes" "$C/basic/profiles/T" "$C/plugin_config/datv-tx"
 chmod 700 "$T/xdg"; cp build/datv-tx.so "$C/plugins/datv-tx/bin/64bit/"
-gcc -O2 -fPIC -shared test/fake_hackrf.c -o "$T/lib/libhackrf.so.0" -lpthread
+gcc -O2 -fPIC -shared test/fake_$R.c -o "$T/lib/$SO" -lpthread
 [ -f "$D/media.mp4" ] || ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=30 -f lavfi -i sine=1000:r=48000 -t 20 -c:v libx264 -preset ultrafast -c:a aac -shortest "$D/media.mp4"
 printf '[General]\nFirstRun=true\nInfoIncrement=99\nEnableAutoUpdates=false\n[Basic]\nProfile=T\nProfileDir=T\nSceneCollection=T\nSceneCollectionFile=T\nConfigOnNewProfile=false\n' > "$C/global.ini"
 printf '[General]\nName=T\n[Video]\nBaseCX=1280\nBaseCY=720\nOutputCX=1280\nOutputCY=720\nFPSCommon=30\n' > "$C/basic/profiles/T/basic.ini"
@@ -20,25 +22,28 @@ cat > "$C/basic/scenes/T.json" <<J
 J
 python3 -c '
 import json, sys
-s = {"callsign": "TEST", "mode": "hackrf", "channel": 0, "freq_mhz": 437, "effort": 0, "symbol_rate_ks": int(sys.argv[2]) // 1000}
-s.update(json.loads(sys.argv[1])); print(json.dumps(s))' "$EXTRA" "$SR" > "$C/plugin_config/datv-tx/settings.json"
-export FAKE_HACKRF=$T LD_LIBRARY_PATH=$T/lib DBUS_SESSION_BUS_ADDRESS=disabled: XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/xdg LIBGL_ALWAYS_SOFTWARE=1 DATV_TX_AUTOSTART=1
+s = {"callsign": "TEST", "mode": sys.argv[3], "channel": 0, "freq_mhz": 437, "effort": 0, "symbol_rate_ks": int(sys.argv[2]) // 1000}
+s.update(json.loads(sys.argv[1])); print(json.dumps(s))' "$EXTRA" "$SR" "$R" > "$C/plugin_config/datv-tx/settings.json"
+export FAKE_RADIO=$T LD_LIBRARY_PATH=$T/lib DBUS_SESSION_BUS_ADDRESS=disabled: XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/xdg LIBGL_ALWAYS_SOFTWARE=1 DATV_TX_AUTOSTART=1
 xvfb-run -a -s "-screen 0 1600x1200x24" bash -c "obs --multi > '$T/obs.log' 2>&1 & O=\$!
   for i in \$(seq 60); do grep -qE 'per symbol|Not transmitting|datv-tx. (No |The |Lost)' '$T/obs.log' && break; sleep 0.5; done; sleep ${RUN_SECONDS:-12}
   [ -z '$SHOT' ] || ffmpeg -v error -y -f x11grab -video_size 1600x1200 -i \$DISPLAY -frames:v 1 '$SHOT'; kill -INT \$O
   for i in \$(seq 12); do kill -0 \$O 2>/dev/null || exit 0; sleep 1; done; echo 'FAIL: OBS did not exit'; kill -9 \$O"
 grep -E '\[datv-tx\]|leaks' "$T/obs.log"
-echo "Commands (vga 0 and amp 0 must be first and last; vga up only after the first signal):"; cut -d' ' -f2- "$T/commands.log" | tr '\n' ',' ; echo
-[ -s "$T/air.s8" ] || exit 0
+case $R in hackrf) echo "Commands (vga 0 and amp 0 must be first and last; vga up only after the first signal):";;
+  lime) echo "Commands (loss 31 before the transmitter goes on and first at the end; gpio 01 and less loss only after the first signal, except to calibrate):";; esac
+cut -d' ' -f2- "$T/commands.log" | tr '\n' ',' ; echo
+AIR=$(ls "$T"/air.s8 "$T"/air.iq16 2>/dev/null || true)
+[ -s "$AIR" ] || exit 0
 RX=$(python3 -c 'import json, sys
 s = json.loads(sys.argv[1])
 print("--standard DVB-S --viterbi --roll-off 0.35 --cr " + s.get("fec", "2/3") if s.get("standard") == "DVB-S"
       else "--standard DVB-S2 --ldpc-bf 100 --roll-off %.2f" % (s.get("rolloff", 20) / 100))' "$EXTRA")
 # Thinned to about 4 samples per symbol after a filter, for speed
-python3 - "$T/air.s8" "$T/air.iq" "$OSR" <<'P'
+python3 - "$AIR" "$T/air.iq" "$OSR" <<'P'
 import sys, numpy as np
 n = max(1, next(d for d in range(int(sys.argv[3]) // 4 or 1, 0, -1) if int(sys.argv[3]) % d == 0))
-d = np.fromfile(sys.argv[1], np.int8).astype(np.float32) * 200
+d = np.fromfile(sys.argv[1], np.int8).astype(np.float32) * 200 if sys.argv[1].endswith("s8") else np.fromfile(sys.argv[1], np.int16).astype(np.float32) * .8
 d = d[:len(d) // (2 * n) * 2 * n].reshape(-1, n, 2)
 d.mean(1).astype(np.int16).tofile(sys.argv[2])
 open(sys.argv[2] + ".n", "w").write(str(n))

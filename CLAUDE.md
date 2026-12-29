@@ -2,7 +2,7 @@
 
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
-ADALM-Pluto or a HackRF One, or sends the stream by UDP to another device. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
+ADALM-Pluto, a HackRF One or a LimeSDR Mini, or sends the stream by UDP to another device. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
 standard firmware (F5OEO PlutoDVB2 firmware also possible; old F5OEO
 versions only take RTMP and are not supported) and libiio 0.26. More
 transmitters will be added one at a time, hence the general name: see `src/radio.h`.
@@ -20,8 +20,8 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run-f5oeo.sh       # F5OEO mode: real MQTT broker, simulated firmware
     ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
     ./test/run-stream.sh      # "stream" mode: plain UDP to a test receiver
-    ./test/run-hackrf-sim.sh  # simulated HackRF; 4th argument: a fault, see fake_hackrf.c
-    ./test/run-hackrf.sh      # REAL HackRF, TRANSMITS: 40 dB into a Pluto's RX. See the script
+    ./test/run-radio-sim.sh hackrf|lime  # simulated radio; 5th argument: a fault, see fake_*.c
+    ./test/run-radio.sh hackrf|lime      # REAL radio, TRANSMITS: 40 dB into a Pluto's RX. See the script
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
@@ -46,6 +46,7 @@ and update "What has been tested" in the README honestly.
 | `src/radio.cpp` | Table of radios (range, levels) and the `RadioTx` interface for those that take samples |
 | `src/dynlib.cpp` | Loading libraries at run time |
 | `src/hackrf.cpp` | HackRF One control; libhackrf loaded at run time |
+| `src/lime.cpp` | LimeSDR Mini control; LimeSuite loaded at run time |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
 | `src/controls_button.cpp` | Button in the OBS Controls panel, and the gear beside it that opens the settings |
@@ -58,6 +59,10 @@ and update "What has been tested" in the README honestly.
 - HackRF: no attenuator and no PTT. Tune with the transmit path off, start with gain 0,
   amplifier off and silence, raise the gain only when signal has reached USB
   (`signal_present()`). On stop: gain 0, amplifier off, transmit off.
+- LimeSDR Mini: most pad loss (register 0x0101), read back, before the transmitter goes on.
+  Its calibration needs the transmitter on and radiates, so it starts at the most loss and gives
+  way only as far as needed. PTT (GPIO0) goes on only after the calibration and real signal: the user
+  says that people rely on that for their amplifiers. On stop: loss, PTT, transmitter off, stream.
 - F5OEO mode: the same order by MQTT, each step confirmed by the firmware. Its
   `tx/mute` is LO power-down, and PTT follows it, so both change together. The last
   will on the connection mutes the Pluto if we vanish: never connect without it.
@@ -152,7 +157,25 @@ and update "What has been tested" in the README honestly.
 - The HackRF test runs natively on Windows, started from WSL: `winhost.cpp` loads the
   Windows DLL in the OBS libraries without the OBS window, from a copy in %TEMP%.
   leandvb often does not lock on short recordings; `measure.py` gives the MER.
-- Do not run `run-hackrf-sim.sh` beside several other tests: the simulated signal is interrupted
+- Lime: `LMS_Close` leaves it transmitting, and opening does not stop what a crash left; `LMS_Init` does.
+  After `LMS_Init` the pad loss is 0, but the transmitter is off.
+- Lime: do not use LimeSuite's gain functions. Their automatic baseband gain (CG_IAMP) came out as
+  2 or 63 on the same radio. Gain 7 with the 5 MHz filter was best, 12 with 10 MHz.
+- Lime: above 2 GHz LimeSuite can leave the RF switch on the low band, 20 dB down. So `set_path()`.
+- Lime above 2 GHz: the second harmonic of the signal pulls the VCO. MER at 2409 MHz: 16 dB; 19 with the
+  highest PLL pump current; 23 with the second, stronger calibration as well. The first loss at which
+  calibration succeeds gives a poor DC correction. Tuning 1 MHz beside the signal with the NCO gave 35 dB
+  (3400 MHz: 33 instead of 10), but the carrier is then at -30 dBc (3400 MHz: -13) and the
+  image at -33 on other people's frequencies. Not done for that reason.
+- Lime: registers from 0x0100 exist per channel, chosen by 0x0020. 0x0121 also holds the VCO's
+  capacitor code: overwriting it unlocks the PLL.
+- Lime on Windows: `build-lime-dll.sh` makes LimeSuite use libusb instead of FTDI's D3XX, which is
+  not free software. So the user needs WinUSB or libusbK. "transfer HANDLE is NULL" on stderr seems
+  harmless: libusb looks at the transfer after it has finished.
+- Lime: the FPGA does not report gaps. `gaps_` is an estimate from the time between writes.
+- The Pluto as test receiver: its DC and I/Q tracking spoils a signal within a few kHz of its centre,
+  so `run-radio.sh` tunes beside it. It cannot record at 2 MS/s or less.
+- Do not run `run-radio-sim.sh` beside several other tests: the simulated signal is interrupted
   and leandvb can then decode for many minutes.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
@@ -227,7 +250,11 @@ themes size it. Emulator and simulators only, and the button also in a small pro
 Windows Qt of OBS 33. The user then reported it "tested OK on Windows OBS", without saying which
 radio, rates or functions.
 
-Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
+Version 1.3.0 adds the LimeSDR Mini. Tested by us with the user's Mini 1.2 (libusbK driver) through
+40 dB into a Pluto+, natively on Windows but without the OBS window; see the README. Pluto, F5OEO,
+UDP and HackRF: emulator and simulators only since the change.
+
+Not yet confirmed on hardware: the Lime in Windows OBS, on Linux, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

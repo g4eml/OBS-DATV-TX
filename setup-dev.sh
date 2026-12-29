@@ -17,6 +17,8 @@ mkdir -p deps; cd deps
 [ -d obs-deps ] || { curl -fL -o d.zip https://github.com/obsproject/obs-deps/releases/download/$OBSDEPS/windows-deps-$OBSDEPS-x64.zip; unzip -q d.zip -d obs-deps; rm d.zip; }
 # For the hackrf.dll in the Windows package
 [ -d hackrf-src ] || git clone --depth 1 -b v2026.01.3 https://github.com/greatscottgadgets/hackrf hackrf-src
+# For the LimeSuite.dll in the Windows package
+[ -d limesuite-src ] || git clone --depth 1 -b v23.11.0 https://github.com/myriadrf/LimeSuite limesuite-src
 [ -d libusb-src ] || git clone --depth 1 -b v1.0.29 https://github.com/libusb/libusb libusb-src
 # Independent DVB-S2 receiver
 [ -x leandvb ] || { git clone --depth 1 -b work https://github.com/pabr/leansdr; g++ -O3 -march=native -w -Ileansdr/src -DVERSION='"dev"' -DLEANSDR_EXTENSIONS leansdr/src/apps/leandvb.cc -o leandvb; }
