@@ -10,7 +10,7 @@ wait $PLUGIN
 mkdir -p dist/w/datv-tx/data/libiio dist/w/datv-tx/data/hackrf dist/w/datv-tx/data/lime
 cp build-windows/hackrf.dll dist/w/datv-tx/data/hackrf/
 cp build-windows/hackrf-licences.txt dist/w/datv-tx/data/hackrf/LICENCES.txt
-cp build-windows/LimeSuite.dll dist/w/datv-tx/data/lime/
+cp build-windows/LimeSuite.dll build-windows/LimeSuite-ftdi.dll build-windows/FTD3XX.dll dist/w/datv-tx/data/lime/
 cp build-windows/lime-licences.txt dist/w/datv-tx/data/lime/LICENCES.txt
 cp build-windows/datv-tx.dll dist/w/datv-tx/
 cp README.md LICENSE dist/w/

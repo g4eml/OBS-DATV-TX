@@ -18,6 +18,7 @@ mkdir -p "$W/bin/64bit" "$W/plugin/data/$R"
 [ -f "$W/bin/64bit/obs.dll" ] || cp "$D"/obs-win/bin/64bit/*.dll "$W/bin/64bit/"
 [ -d "$W/data/libobs" ] || { mkdir -p "$W/data"; cp -r "$D/obs-win/data/libobs" "$W/data/"; }
 cp build-windows/datv-tx.dll "$W/plugin/"; cp build-windows/$DLL "$W/plugin/data/$R/"
+[ $R != lime ] || cp build-windows/LimeSuite-ftdi.dll build-windows/FTD3XX.dll "$W/plugin/data/$R/"
 [ test/pluto_rx.c -ot "$T/pluto_rx" ] || gcc -O2 test/pluto_rx.c -o "$T/pluto_rx" -liio -lm
 [ test/winhost.cpp -ot "$T/winhost.exe" ] || x86_64-w64-mingw32-g++-posix -std=c++17 -O2 -w -D_WIN32_WINNT=0x0A00 -Ibuild-windows/obsinc \
   -isystem "$D/obs-src/libobs" -isystem "$D/obs-deps/include" test/winhost.cpp -static -o "$T/winhost.exe" -Lbuild-windows -lobs

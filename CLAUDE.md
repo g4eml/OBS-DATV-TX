@@ -169,9 +169,17 @@ and update "What has been tested" in the README honestly.
   image at -33 on other people's frequencies. Not done for that reason.
 - Lime: registers from 0x0100 exist per channel, chosen by 0x0020. 0x0121 also holds the VCO's
   capacitor code: overwriting it unlocks the PLL.
-- Lime on Windows: `build-lime-dll.sh` makes LimeSuite use libusb instead of FTDI's D3XX, which is
-  not free software. So the user needs WinUSB or libusbK. "transfer HANDLE is NULL" on stderr seems
-  harmless: libusb looks at the transfer after it has finished.
+- Lime on Windows: users have FTDI's driver, and a library sees only the driver it was made for. Two
+  builds of LimeSuite (`build-lime-dll.sh`), tried in this order: `LimeSuite-ftdi.dll` with FTDI's FTD3XX.dll
+  1.2 from the LimeSuite source, for driver 1.3 and older (never tested on a real one); `LimeSuite.dll` with
+  libusb, for driver 1.4, which is WinUSB, and for libusbK. Do not ship FTDI's 1.4 library: its licence
+  allows that only to device makers, and it failed to read from the Lime.
+- Lime with WinUSB: libusb's reset of the pipes seems to jam the FT601 until it is unplugged, so it is left out. About one
+  start in ten has a command that times out with nothing sent, and LimeSuite then goes on without it: it
+  is repeated. Leftover answers are read away at opening. After a process was killed on the air,
+  Windows keeps it and the Lime until it is unplugged; usbipd cannot free it either.
+- With FTDI's library ", index=0" follows the serial number in LimeSuite's device list.
+- "transfer HANDLE is NULL" on stderr seems harmless: libusb looks at the transfer after it has finished.
 - Lime: the FPGA does not report gaps. `gaps_` is an estimate from the time between writes.
 - The Pluto as test receiver: its DC and I/Q tracking spoils a signal within a few kHz of its centre,
   so `run-radio.sh` tunes beside it. It cannot record at 2 MS/s or less.
@@ -253,6 +261,9 @@ radio, rates or functions.
 Version 1.3.0 adds the LimeSDR Mini. Tested by us with the user's Mini 1.2 (libusbK driver) through
 40 dB into a Pluto+, natively on Windows but without the OBS window; see the README. Pluto, F5OEO,
 UDP and HackRF: emulator and simulators only since the change.
+
+Version 1.3.1: works with FTDI's driver, because the user reported that 1.3.0 did not find the Lime on
+another computer. Tested by us in the same way with driver 1.4.0.1. The FTDI 1.3 driver is untested.
 
 Not yet confirmed on hardware: the Lime in Windows OBS, on Linux, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.

@@ -54,7 +54,12 @@ struct LimeLib {
 	void (*log_handler)(void (*)(int, const char *));
 };
 
-static LimeLib lib;
+struct LoadedLime {
+	LimeLib functions;
+	std::string description;
+};
+static std::vector<LoadedLime> loaded; /* on Windows one for each kind of driver */
+static LimeLib lib;                    /* the one in use */
 static std::string lib_description;
 
 /* LimeSuite explains its errors only in its log */
@@ -106,37 +111,39 @@ static bool bind(void *h)
 	if (!s.ok)
 		return false;
 	lib.log_handler(on_log);
-	lib_description = std::string("LimeSuite ") + lib.version() + ", " + lib_path(h, "LMS_Open");
+	loaded.push_back({lib, std::string("LimeSuite ") + lib.version() + ", " + lib_path(h, "LMS_Open")});
 	return true;
 }
 
 static bool load_lime(const std::string &dir, std::string &err)
 {
 	static std::mutex m;
-	static bool loaded = false;
 	std::lock_guard<std::mutex> g(m);
-	if (loaded)
+	if (!loaded.empty())
 		return true;
 	std::vector<std::string> names;
 #ifdef _WIN32
-	/* Only our own: others, even with this name, may want another USB driver */
-	names.push_back(dir + "\\LimeSuite.dll");
+	/* Only our own. FTDI's driver, which most have, first: then the other one, for a driver
+	 * based on WinUSB, need not try to open a radio that it cannot use */
+	names = {dir + "\\LimeSuite-ftdi.dll", dir + "\\LimeSuite.dll"};
+	const bool all = true;
 #else
 	(void)dir;
 	/* lms_stream_t has been the same since 20.01 */
 	names = {"libLimeSuite.so.23.11-1", "libLimeSuite.so.22.09-1", "libLimeSuite.so.20.10-1", "libLimeSuite.so.20.01-1",
 		 "libLimeSuite.so", "/opt/homebrew/lib/libLimeSuite.dylib", "/usr/local/lib/libLimeSuite.dylib"};
+	const bool all = false;
 #endif
 	for (auto &n : names) {
 		void *h = open_lib(n);
-		if (!h)
-			continue;
-		if ((loaded = bind(h)))
-			return true;
-		close_lib(h);
+		if (h && !bind(h))
+			close_lib(h);
+		if (!loaded.empty() && !all)
+			break;
 	}
-	err = "LimeSuite was not found, or it is too old. Install it (see README).";
-	return false;
+	if (loaded.empty())
+		err = "LimeSuite was not found, or it is too old. Install it (see README).";
+	return !loaded.empty();
 }
 
 std::string LimeTx::library() const
@@ -205,27 +212,15 @@ bool LimeTx::set_ptt(bool on)
 bool LimeTx::find(std::string &err)
 {
 	on_log(1, "");
-	std::vector<DeviceName> list(64); /* there is no way to give LimeSuite the size */
-	memset(list.data(), 0, sizeof(DeviceName) * list.size());
-	const int n = lib.list(list.data());
-	std::string wanted = cfg_.address;
-	for (auto &c : wanted)
-		c = (char)toupper((unsigned char)c);
+	err.clear();
 	bool any = false;
-	for (int i = 0; i < n && i < (int)list.size(); i++) {
-		/* "LimeSDR Mini, media=USB 3.0, module=FT601, addr=24607:1027, serial=1D..." */
-		const std::string d = list[i];
-		if (d.find("LimeSDR Mini") == std::string::npos && d.find("LimeSDR-Mini") == std::string::npos)
-			continue;
-		any = true;
-		const size_t at = d.find("serial=");
-		if (!wanted.empty() && (at == std::string::npos || d.compare(at + 7, std::string::npos, wanted) != 0))
-			continue;
-		if (lib.open(&dev_, list[i], nullptr) == 0)
+	for (auto &l : loaded) {
+		lib = l.functions;
+		lib_description = l.description;
+		if (find_with_library(any, err))
 			return true;
-		dev_ = nullptr;
-		err = "Cannot open the LimeSDR Mini. Is another program using it?" + reason();
-		return false;
+		if (!err.empty()) /* found, but it does not open */
+			return false;
 	}
 	if (any)
 		err = "No LimeSDR Mini with serial number " + cfg_.address + " found.";
@@ -233,6 +228,34 @@ bool LimeTx::find(std::string &err)
 		err = "The LimeSDR Mini cannot be used. Another program has it, or it has the wrong driver (see README)" + reason() + ".";
 	else
 		err = "No LimeSDR Mini found. Check the cable and the driver (see README).";
+	return false;
+}
+
+bool LimeTx::find_with_library(bool &any, std::string &err)
+{
+	std::vector<DeviceName> list(64); /* there is no way to give LimeSuite the size */
+	memset(list.data(), 0, sizeof(DeviceName) * list.size());
+	const int n = lib.list(list.data());
+	std::string wanted = cfg_.address;
+	for (auto &c : wanted)
+		c = (char)toupper((unsigned char)c);
+	for (int i = 0; i < n && i < (int)list.size(); i++) {
+		/* "LimeSDR Mini, media=USB 3.0, module=FT601, addr=24607:1027, serial=1D...", with FTDI's
+		 * library "LimeSDR Mini, media=USB 3, module=FT601, serial=1D..., index=0" */
+		const std::string d = list[i];
+		if (d.find("LimeSDR Mini") == std::string::npos && d.find("LimeSDR-Mini") == std::string::npos)
+			continue;
+		any = true;
+		const size_t at = d.find("serial=");
+		const std::string serial = at == std::string::npos ? "" : d.substr(at + 7, d.find(',', at) - at - 7);
+		if (!wanted.empty() && serial != wanted)
+			continue;
+		if (lib.open(&dev_, list[i], nullptr) == 0)
+			return true;
+		dev_ = nullptr;
+		err = "Cannot open the LimeSDR Mini. Is another program using it?" + reason();
+		return false;
+	}
 	return false;
 }
 

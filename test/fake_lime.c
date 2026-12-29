@@ -63,7 +63,7 @@ int LMS_GetDeviceList(char (*l)[256])
 	if (fault("driver") || fault("absent"))
 		return 0;
 	strcpy(l[0], "LimeSDR-USB, media=USB 3.0, module=FX3, addr=1d50:6108, serial=0009");
-	strcpy(l[1], "LimeSDR Mini, media=USB 3.0, module=FT601, addr=24607:1027, serial=1D00000000AB");
+	strcpy(l[1], "LimeSDR Mini, media=USB 3.0, module=FT601, serial=1D00000000AB, index=0");
 	return 2;
 }
 int LMS_Open(void **d, const char *i, void *a) { (void)a; note("open %s", strstr(i, "serial")); *d = &device; on = true; return 0; }

@@ -35,6 +35,7 @@ public:
 
 private:
 	bool find(std::string &err);
+	bool find_with_library(bool &any, std::string &err);
 	bool set_up(std::string &err);
 	bool set_loss(int loss);
 	bool stiffen_pll();

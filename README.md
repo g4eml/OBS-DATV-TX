@@ -17,16 +17,9 @@ You need an amateur licence that covers the frequency you use.
 For a **HackRF One** that is all: the library it needs is included, and Windows
 installs its driver by itself.
 
-For a **LimeSDR Mini** the library is included too, but the driver has to be changed once.
-The plugin needs the **WinUSB** or **libusbK** driver, not the FTDI D3XX driver that Windows
-usually installs for it:
-
-- Plug in the LimeSDR Mini and start Zadig (zadig.akeo.ie).
-- Choose **Options > List All Devices** and select the LimeSDR Mini (it may be called FT601,
-  USB ID 0403:601F). If two interfaces are listed, take the composite device or do both.
-- Choose WinUSB or libusbK and press the button to replace the driver.
-- Programs that need the FTDI driver, such as some versions of LimeSuiteGUI, then no longer
-  find it. To go back, uninstall the device with its driver in the Device Manager and plug it in again.
+For a **LimeSDR Mini** the libraries are included too. It needs FTDI's D3XX driver, which Windows
+usually installs by itself when you plug it in. You do not need LimeSuite or Zadig, but the WinUSB
+and libusbK drivers that Zadig installs should work too.
 
 For a **Pluto**:
 
@@ -235,8 +228,9 @@ voltage logic signal and needs a transistor or optocoupler.
   level is set. An amplifier switched by GPIO0 is safe, because GPIO0 goes high only after that.
   An amplifier that switches itself on when it senses a signal may not be.
 - If OBS crashes with a LimeSDR Mini on the air, the picture signal stops at once, but a weak
-  carrier (45 dB below the signal in our test at 437 MHz) stays, and **GPIO0 stays high**, until
-  you start again or unplug it.
+  carrier (45 dB below the signal in our test at 437 MHz) stays, and **GPIO0 stays high**. Unplug
+  it: with FTDI's driver 1.4 Windows also keeps it from being used again until then. With the libusbK
+  driver a new start was enough.
 - With the F5OEO PlutoDVB2 firmware the Pluto is asked to switch itself off in that
   case: at once if OBS crashes, after about 6 seconds if the connection is lost.
   The first was tested on a real Pluto+, the second only on a simulated one. Do not
@@ -265,7 +259,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | "Late pictures" rises | Longer delay budget, or a fixed, lower video bitrate |
 | "The HackRF does not respond" | Unplug it and plug it in again. If it comes back, use another cable or USB port |
 | "The signal was interrupted" | Close other programs, or move the radio to another USB port |
-| "No LimeSDR Mini found", or "it has the wrong driver" | Install the WinUSB or libusbK driver with Zadig (see Install). Close other programs that use the Lime |
+| "No LimeSDR Mini found", or "it has the wrong driver" | Look in the Windows Device Manager whether it has a driver. If not, install the D3XX driver from ftdichip.com. Close other programs that use the Lime. Unplug it and plug it in again |
+| "The LimeSDR Mini rejected ..." | Unplug it and plug it in again |
 | "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
 
 ## What has been tested
@@ -362,9 +357,13 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   Start, stop and a crash on the air were watched on the receiver. In OBS 30 on Linux, with the
   window: a simulated LimeSDR Mini only.
 - The Pluto, F5OEO and HackRF modes of 1.3.0: on the emulator and the simulators only.
+- Version 1.3.1 works with FTDI's own driver. Tested in the same way as 1.3.0, on the same LimeSDR
+  Mini with FTDI's driver 1.4.0.1: 24 starts one after the other, DVB-S2 at 333 kS/s on 437 and
+  2409.25 MHz, at 1000, 2000 and 4000 kS/s and DVB-S at 1000 kS/s on 437 MHz, 5 minutes at 1000 and
+  1 minute at 4000 kS/s without an interruption, choosing it by its serial number, and a crash on the air.
 
 Not tested: a LimeSDR Mini in the complete Windows OBS or on Linux, a LimeSDR Mini 2, a LimeSDR
-Mini with the WinUSB driver, its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
+Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
@@ -383,5 +382,6 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 
 ## Licence
 
-GPL-3.0-or-later. The Windows package contains libhackrf (BSD), LimeSuite (Apache 2.0)
-and libusb (LGPL), see `LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.
+GPL-3.0-or-later. The Windows package contains libhackrf (BSD), LimeSuite (Apache 2.0),
+libusb (LGPL) and FTDI's FTD3XX.dll, which is not free software and only for use with FTDI parts. See
+`LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.
