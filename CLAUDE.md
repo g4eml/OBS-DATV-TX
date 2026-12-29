@@ -22,6 +22,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run-stream.sh      # "stream" mode: plain UDP to a test receiver
     ./test/run-radio-sim.sh hackrf|lime  # simulated radio; 5th argument: a fault, see fake_*.c
     ./test/run-radio.sh hackrf|lime      # REAL radio, TRANSMITS: 40 dB into a Pluto's RX. See the script
+    ./test/run-radio.sh pluto # REAL Pluto, TRANSMITS: dummy load on TX. It records its own leakage
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
 
 A pass: "CC errors 0", 0 memory leaks, OBS exits, first and last attenuator
@@ -112,6 +113,18 @@ and update "What has been tested" in the README honestly.
   next to the Qt DLLs in deps/obs-win/bin/64bit.
 - libiio 1.0 for Windows installs a `libiio.dll` "compatibility layer" whose 0.x
   functions are not exported. `pluto.cpp` then uses `libiio1.dll` directly.
+- Since 1.5.0 the Windows package has its own `libiio.dll` (`build-libiio-dll.sh`: 0.26 with libusb and
+  libxml2 inside, USB and network only). It is tried before an installed one. The script takes out
+  libiio's `setlocale()` for MinGW, which changes the locale of the whole process for a moment.
+- `usb:` is a scan, and once in about 80 starts with our build (never in 46 with Analog Devices')
+  it found nothing while the Pluto was there, hence the two retries in `PlutoTx::open()`. Opening
+  and closing alone, 200 times each with our and with Analog Devices' build, never failed.
+- At 4 MS/s to the Pluto (1000 and 2000 kS/s), making a block and then sending it on one thread left gaps:
+  75 of 180 seconds on `usb:`, every second on `ip:192.168.2.1`, with Analog Devices' libiio too. Since
+  1.5.0 the next block is made on a second thread there as well (`parallel` in `run_modulator()`): none in
+  240 seconds on `usb:`, none in 15 on `ip:`. `test/pluto_gaps.c` sees gaps in the DAC's underflow flag;
+  recordings and short tests mostly do not.
+- The Pluto shares its sample rate between receiver and transmitter: `pluto_rx.c` leaves a right one alone.
 - OBS 33 loads plugins from
   `C:\ProgramData\obs-studio\plugins\datv-tx\datv-tx.dll`. The older
   `bin\64bit` layout is legacy there. OBS 30 (Ubuntu) still needs it.
@@ -128,7 +141,7 @@ and update "What has been tested" in the README honestly.
   not show this.
 - 4000 kS/s needs 8 MS/s, so `start()` only accepts it for `ip:` addresses other
   than 192.168.2.1 (network over USB), and for the UDP and file modes. Modulating
-  and sending in turn on one thread did not keep up on the emulator; above 2000
+  and sending in turn on one thread did not keep up on the emulator; above 2000 (Pluto: at 4 MS/s)
   the next block is made on a second thread while one is sent. Run only one such
   test at a time.
 - F5OEO PlutoDVB2 firmware (github.com/F5OEO/plutosdr-fw and pluto-ori-ps, read at
@@ -268,6 +281,11 @@ The user then reported "Tested OK. Using Driver V1.4" from the other computer, w
 rates, frequencies or functions.
 
 Version 1.4.0, the first release with the LimeSDR Mini, is 1.3.1 with only the number changed.
+
+Version 1.5.0 puts libiio 0.26 into the Windows package. Tested by us with the user's Pluto+ (standard
+firmware, dummy load), natively on Windows but without the OBS window; see the README. The other modes:
+emulator and simulators only since the change. The user then reported it "tested OK on Windows OBS,
+libiio shows its own version is in use", without saying which rates or functions.
 
 Not yet confirmed on hardware: the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.

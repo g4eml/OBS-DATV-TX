@@ -17,13 +17,13 @@ public:
 	bool set_gain(double gain_db) override;
 	/* Full attenuation, PTT off, LO off, disconnect */
 	void close() override;
-	std::string device() const override { return "Pluto at " + uri_; }
+	std::string device() const override { return "Pluto at " + uri_ + found_; }
 	std::string library() const override;
 
 private:
 	void *ctx_ = nullptr, *phy_ = nullptr, *dds_ = nullptr, *buf_ = nullptr;
 	Config cfg_;
-	std::string uri_;
+	std::string uri_, found_;
 	bool ptt_ = false;
 	size_t capacity_ = 0;
 	uint64_t writes_ = 0;

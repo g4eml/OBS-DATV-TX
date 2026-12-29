@@ -274,9 +274,14 @@ static bool load_iio(const std::string &dir, std::string &err)
 		}
 		return false;
 	};
+#ifdef _WIN32
+	const char *missing = "libiio.dll was not found. It belongs in data\\libiio in the folder of the plugin: copy the whole package again.";
+#else
+	const char *missing = "libiio was not found. Install it (see README).";
+#endif
 	loaded = attempt(v0, bind_v0, "iio_context_destroy") || attempt(v1, bind_v1, "iio_context_destroy");
 	if (!loaded)
-		err = unusable.empty() ? "libiio was not found. Install it (see README)."
+		err = unusable.empty() ? missing
 				       : "The installed libiio cannot be used (" + unusable +
 						 "). Install libiio 0.26 or 1.0.";
 	return loaded;
@@ -311,6 +316,7 @@ bool PlutoTx::open(const Config &cfg, std::string &err)
 	if (!load_iio(cfg.library_dir, err))
 		return false;
 
+	found_.clear();
 	std::vector<std::string> uris;
 	if (cfg.address.empty() || cfg.address == "auto")
 		uris = {"usb:", "ip:192.168.2.1", "ip:pluto.local"};
@@ -318,6 +324,14 @@ bool PlutoTx::open(const Config &cfg, std::string &err)
 		uris = {cfg.address};
 	for (auto &u : uris) {
 		ctx_ = iio.create_context_from_uri(u.c_str());
+		/* Seen once in 24 starts: a Pluto on USB is not found, and is there a moment later.
+		 * With "auto" the network would be next, which does not carry 4 MS/s over USB */
+		for (int again = 1; !ctx_ && again <= 2 && !u.compare(0, 4, "usb:"); again++) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			ctx_ = iio.create_context_from_uri(u.c_str());
+			if (ctx_)
+				found_ = " (found at attempt " + std::to_string(again + 1) + ")";
+		}
 		if (ctx_) {
 			uri_ = u;
 			break;

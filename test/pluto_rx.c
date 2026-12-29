@@ -20,7 +20,10 @@ int main(int c, char **v)
 	struct iio_device *phy = iio_context_find_device(ctx, "ad9361-phy"), *adc = iio_context_find_device(ctx, "cf-ad9361-lpc");
 	struct iio_channel *rx = iio_device_find_channel(phy, "voltage0", false), *lo = iio_device_find_channel(phy, "altvoltage0", true);
 	struct iio_channel *i = iio_device_find_channel(adc, "voltage0", false), *q = iio_device_find_channel(adc, "voltage1", false);
-	int r = iio_channel_attr_write_longlong(rx, "sampling_frequency", rate);
+	/* The rate belongs to the transmitter too: leave it alone if it is right already */
+	long long now = 0;
+	iio_channel_attr_read_longlong(rx, "sampling_frequency", &now);
+	int r = llabs(now - rate) <= 2 ? 0 : iio_channel_attr_write_longlong(rx, "sampling_frequency", rate);
 	r |= iio_channel_attr_write_longlong(i, "sampling_frequency", rate) < 0 ? 0 : 0;
 	r |= iio_channel_attr_write_longlong(rx, "rf_bandwidth", bw);
 	r |= iio_channel_attr_write_longlong(lo, "frequency", freq);

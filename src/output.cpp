@@ -592,9 +592,9 @@ bool DatvOutput::run_modulator(std::string &err)
 	std::vector<int16_t> iq;
 	std::vector<dvbs2::cf> mirrored;
 	size_t used = 0; /* int16 values already taken from iq */
-	/* Sending takes much of the time at 8 MS/s, so the next block is made
-	 * meanwhile. One thread is enough, and proven, at the lower rates. */
-	const bool parallel = symbol_rate > 2000000;
+	/* Sending takes much of the time at 8 MS/s, and at 4 MS/s to a Pluto on USB, so the
+	 * next block is made meanwhile. One thread is enough, and proven, at the lower rates. */
+	const bool parallel = symbol_rate > 2000000 || (radio && mode == "pluto" && fs >= 4000000);
 	bool keyed = false, ok = true;
 	double current_gain = 0;
 	uint64_t blocks = 0;

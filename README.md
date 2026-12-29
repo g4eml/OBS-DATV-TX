@@ -14,18 +14,17 @@ You need an amateur licence that covers the frequency you use.
    `C:\ProgramData\obs-studio\plugins\` (create `plugins` if needed). You should
    end up with
    `C:\ProgramData\obs-studio\plugins\datv-tx\datv-tx.dll`.
-For a **HackRF One** that is all: the library it needs is included, and Windows
-installs its driver by itself.
+3. Install the driver of your radio, if it needs one:
 
-For a **LimeSDR Mini** the libraries are included too. It needs FTDI's D3XX driver, which Windows
-usually installs by itself when you plug it in. You do not need LimeSuite or Zadig, but the WinUSB
-and libusbK drivers that Zadig installs should work too.
+| Radio | Driver |
+|---|---|
+| ADALM-Pluto | The Pluto USB driver from Analog Devices: github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases |
+| HackRF One | Windows installs it by itself |
+| LimeSDR Mini | FTDI's D3XX driver. Windows usually installs it when you plug the Lime in. If not, get it from ftdichip.com |
 
-For a **Pluto**:
-
-3. Install the Pluto USB driver from Analog Devices.
-4. Install **libiio** for Windows from the releases page of
-   github.com/analogdevicesinc/libiio. Either 0.26 / 0.25 or 1.0 works.
+The libraries for all three are included. You do not need to install libiio, LimeSuite or Zadig. If
+libiio is already installed for other programs, it can stay: the plugin uses its own copy. For the
+Lime, the WinUSB and libusbK drivers that Zadig installs should work too.
 
 **H.265** on Windows needs a graphics chip that can encode it: NVIDIA (NVENC), AMD
 (AMF), or Intel and others through Windows Media Foundation. **H.264** works on any
@@ -113,6 +112,11 @@ leave more room for video but need a stronger signal. If you change the
 standard or modulation and it does not have the chosen FEC, the nearest lower one
 is selected, or the lowest if there is none. 9/10 needs normal frames.
 
+**Pluto, standard firmware**
+- Leave the Pluto address at `auto` for a Pluto on USB.
+- 1000 and 2000 kS/s are close to what USB can carry, and the plugin does not notice if the
+  signal is interrupted, so check it on a receiver. For higher rates the F5OEO firmware works better.
+
 **HackRF One**
 - Leave the serial number empty unless you have more than one HackRF.
 - The output level goes from -47 to 0 dB in steps of 1 dB. The RF amplifier adds
@@ -153,7 +157,7 @@ standard firmware. There are two ways to use it with a Pluto:
 the Pluto and Pluto+. The plugin controls it completely, by MQTT commands to the
 Pluto: frequency, level, symbol rate, modulation, transmitter and PTT. Tested with
 version 0.5.16.7 on a Pluto+. Start with a dummy load.
-- Enter the Pluto's IP address, 192.168.2.1 over USB. libiio is not needed.
+- Enter the Pluto's IP address, 192.168.2.1 over USB.
 - The firmware sends the callsign that is stored in the Pluto, not the one in the
   plugin, so both must be the same. Press **Store callsign in the Pluto** once. The
   Pluto restarts. Only the first word of the callsign is used. The provider name is
@@ -364,6 +368,17 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 - Version 1.3.1 with the LimeSDR Mini and FTDI's driver 1.4: works on a second Windows computer,
   reported by the same user.
 - Version 1.4.0 is 1.3.1 with only the version number changed.
+- Version 1.5.0 has its own libiio 0.26 for Windows. Tested with a real Pluto+ with standard firmware
+  over USB on 437 MHz into a dummy load: the Windows plugin in the OBS 33.0.3 libraries on Windows,
+  without the OBS window. The Pluto's own receiver recorded the signal and leandvb decoded it without
+  packet errors: DVB-S2 QPSK at 125, 333, 500, 1000, 1500 and 2000 kS/s, 8PSK at 333 and DVB-S at
+  1000 kS/s, in short recordings. The addresses `auto`, `usb:`, `ip:192.168.2.1` and
+  `ip:pluto.local` work. 5 minutes at 333 kS/s and 2 minutes each at 1000 and 2000 kS/s ran
+  without an interruption. Before, 1000 and 2000 kS/s had short ones, also with the libiio from
+  Analog Devices: the plugin now prepares the signal while it sends. The Pluto was silent after each stop.
+  In one of about 80 starts it was not found on USB, so the plugin now tries again.
+  The other modes of 1.5.0: on the emulator and the simulators only.
+- Version 1.5.0 works in Windows OBS with its own libiio, reported by the same user.
 
 Not tested: a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
@@ -379,6 +394,7 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
     ./test/run-radio-sim.sh hackrf  # the same with a simulated HackRF
     ./test/run-radio-sim.sh lime    # and with a simulated LimeSDR Mini
     ./test/run-stream.sh      # the UDP stream to another device
+    ./test/run-radio.sh pluto # a real Pluto on Windows, with a dummy load: THIS TRANSMITS
     ./package-windows.sh      # Windows zip in dist/
 
 `CLAUDE.md` describes the design and the pitfalls.
@@ -386,5 +402,5 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 ## Licence
 
 GPL-3.0-or-later. The Windows package contains libhackrf (BSD), LimeSuite (Apache 2.0),
-libusb (LGPL) and FTDI's FTD3XX.dll, which is not free software and only for use with FTDI parts. See
+libiio and libusb (LGPL), libxml2 (MIT) and FTDI's FTD3XX.dll, which is not free software and only for use with FTDI parts. See
 `LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.

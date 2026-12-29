@@ -20,6 +20,9 @@ mkdir -p deps; cd deps
 # For the LimeSuite.dll in the Windows package
 [ -d limesuite-src ] || git clone --depth 1 -b v23.11.0 https://github.com/myriadrf/LimeSuite limesuite-src
 [ -d libusb-src ] || git clone --depth 1 -b v1.0.29 https://github.com/libusb/libusb libusb-src
+# For the libiio.dll in the Windows package
+[ -d libiio-src ] || git clone --depth 1 -b v0.26 https://github.com/analogdevicesinc/libiio libiio-src
+[ -d libxml2-src ] || git clone --depth 1 -b v2.15.4 https://gitlab.gnome.org/GNOME/libxml2 libxml2-src
 # Independent DVB-S2 receiver
 [ -x leandvb ] || { git clone --depth 1 -b work https://github.com/pabr/leansdr; g++ -O3 -march=native -w -Ileansdr/src -DVERSION='"dev"' -DLEANSDR_EXTENSIONS leansdr/src/apps/leandvb.cc -o leandvb; }
 # Pluto emulator
