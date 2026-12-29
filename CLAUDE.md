@@ -211,8 +211,9 @@ CLOCK_MONOTONIC_RAW: its normal clock was 2 % off while it was being corrected.
 On 2026-12-29 the user reported the HackRF and UDP outputs of 1.2.0 "tested with a Ryde Rx.
 Working as expected", without saying which rates, or which device modulated the UDP stream.
 The Pluto was "also checked OK" with it, without saying which firmware.
+The up-converter setting "has been tested OK" with the LO below.
 
-Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
+Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

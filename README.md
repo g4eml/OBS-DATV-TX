@@ -304,9 +304,10 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   Linux on the same computer at 396, 400 and 3000 kbit/s.
 - Version 1.2.0, by the same user: the HackRF One and the UDP stream output both work with a
   Ryde receiver, and the Pluto was checked again and works.
+  A real up-converter with its LO below the on-air frequency was also tested and works.
 
-Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
-up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
+Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
+a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
 ## Developing
