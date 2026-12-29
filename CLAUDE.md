@@ -224,7 +224,8 @@ says so, because that is untested on a real Pluto.
 Version 1.2.1: shorter PCR interval, no "experimental" at 4000 kS/s, and the gear beside the
 Controls panel button. The gear has the object name of the virtual camera's one, so that OBS
 themes size it. Emulator and simulators only, and the button also in a small program with the
-Windows Qt of OBS 33.
+Windows Qt of OBS 33. The user then reported it "tested OK on Windows OBS", without saying which
+radio, rates or functions.
 
 Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.

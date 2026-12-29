@@ -312,6 +312,7 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   stream from 111 to 8000 kbit/s and with the emulated Pluto and simulated F5OEO firmware and HackRF.
   The Controls panel button with its gear: seen in OBS 30 on Linux, and clicked in a copy of the
   panel with the Windows Qt libraries and theme of OBS 33, but not in the complete Windows OBS.
+- Version 1.2.1: works in Windows OBS, reported by the same user.
 
 Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
