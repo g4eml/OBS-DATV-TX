@@ -1,6 +1,7 @@
 /*
  * OBS has no interface for adding to the Controls panel, so this finds the
- * panel's layout by name and inserts a QPushButton.
+ * panel's layout by name and inserts a row like that of the virtual camera: a
+ * wide QPushButton and a small one with a gear.
  *
  * The plugin is not linked with Qt: the Windows build uses MinGW, whose C++
  * names differ from those of OBS's Qt. The few functions needed are looked up
@@ -46,6 +47,13 @@ static struct {
 	void (*connection_destroy)(void *);
 	void (*button_construct)(void *self, void *parent);
 	void (*button_destroy)(void *self);
+	void (*row_construct)(void *self);
+	void (*row_destroy)(void *self);
+	void (*set_spacing)(void *layout, int spacing);
+	void (*insert_layout)(void *layout, int index, void *child, int stretch);
+	void (*variant_construct)(void *self, const RawString &);
+	void (*variant_destroy)(void *self);
+	bool (*set_property)(void *object, const char *name, const void *variant);
 	void (*insert_widget)(void *layout, int index, void *widget, int stretch, int alignment);
 	void (*set_text)(void *self, const RawString &);
 	void (*set_style)(void *self, const RawString &);
@@ -55,8 +63,7 @@ static struct {
 	const void *layout_meta, *button_meta;
 } qt;
 
-static void *button = nullptr;
-static void (*on_click)() = nullptr;
+static void *button = nullptr, *settings_button = nullptr, *row = nullptr;
 
 static void *sym(bool widgets, const char *msvc, const char *itanium)
 {
@@ -91,6 +98,15 @@ static bool load_qt()
 	get(qt.connection_destroy, false, "??1Connection@QMetaObject@@QEAA@XZ", "_ZN11QMetaObject10ConnectionD1Ev");
 	get(qt.button_construct, true, "??0QPushButton@@QEAA@PEAVQWidget@@@Z", "_ZN11QPushButtonC1EP7QWidget");
 	get(qt.button_destroy, true, "??1QPushButton@@UEAA@XZ", "_ZN11QPushButtonD1Ev");
+	get(qt.row_construct, true, "??0QHBoxLayout@@QEAA@XZ", "_ZN11QHBoxLayoutC1Ev");
+	get(qt.row_destroy, true, "??1QHBoxLayout@@UEAA@XZ", "_ZN11QHBoxLayoutD1Ev");
+	get(qt.set_spacing, true, "?setSpacing@QBoxLayout@@UEAAXH@Z", "_ZN10QBoxLayout10setSpacingEi");
+	get(qt.insert_layout, true, "?insertLayout@QBoxLayout@@QEAAXHPEAVQLayout@@H@Z",
+	    "_ZN10QBoxLayout12insertLayoutEiP7QLayouti");
+	get(qt.variant_construct, false, "??0QVariant@@QEAA@AEBVQString@@@Z", "_ZN8QVariantC1ERK7QString");
+	get(qt.variant_destroy, false, "??1QVariant@@QEAA@XZ", "_ZN8QVariantD1Ev");
+	get(qt.set_property, false, "?setProperty@QObject@@QEAA_NPEBDAEBVQVariant@@@Z",
+	    "_ZN7QObject11setPropertyEPKcRK8QVariant");
 	get(qt.insert_widget, true, "?insertWidget@QBoxLayout@@QEAAXHPEAVQWidget@@HV?$QFlags@W4AlignmentFlag@Qt@@@@@Z",
 	    "_ZN10QBoxLayout12insertWidgetEiP7QWidgeti6QFlagsIN2Qt13AlignmentFlagEE");
 	get(qt.set_text, true, "?setText@QAbstractButton@@QEAAXAEBVQString@@@Z",
@@ -115,7 +131,7 @@ static RawString text_of(const char *s)
 	static struct {
 		const char *key;
 		RawString str;
-	} cache[16];
+	} cache[32];
 	for (auto &c : cache) {
 		if (c.key && !strcmp(c.key, s))
 			return c.str;
@@ -135,17 +151,43 @@ static RawString text_of(const char *s)
 	return cache[0].str;
 }
 
-static void slot_impl(int which, SlotObject *, void *, void **, bool *ret)
+struct ClickSlot : SlotObject {
+	void (*clicked)();
+};
+
+static void slot_impl(int which, SlotObject *self, void *, void **, bool *ret)
 {
-	if (which == SLOT_CALL && on_click)
-		on_click();
+	if (which == SLOT_CALL && button)
+		static_cast<ClickSlot *>(self)->clicked();
 	else if (which == SLOT_COMPARE && ret)
 		*ret = false;
 	/* SLOT_DESTROY: the object is static */
 }
-static SlotObject slot;
+static ClickSlot slot, settings_slot;
 
-bool controls_button_create(void (*clicked)())
+static void set_property(void *object, const char *name, const char *value)
+{
+	alignas(16) char variant[64]; /* a QVariant is 32 bytes in Qt 6 */
+	qt.variant_construct(variant, text_of(value));
+	qt.set_property(object, name, variant);
+	qt.variant_destroy(variant);
+}
+
+static bool connect_click(void *sender, ClickSlot &s, void (*clicked)())
+{
+	s.ref = 1;
+	s.impl = slot_impl;
+	s.clicked = clicked;
+	void *signal[2] = {qt.clicked, nullptr}; /* a pointer to member function */
+	void *connection[2] = {};
+	const int direct = 1;
+	qt.connect(connection, sender, signal, sender, nullptr, &s, direct, nullptr, qt.button_meta);
+	const bool connected = connection[0] != nullptr;
+	qt.connection_destroy(connection);
+	return connected;
+}
+
+bool controls_button_create(void (*clicked)(), void (*settings_clicked)())
 {
 	void *main = obs_frontend_get_main_window();
 	if (button || !main || !load_qt())
@@ -158,27 +200,35 @@ bool controls_button_create(void (*clicked)())
 		return false;
 	}
 
-	/* A QPushButton is 40 bytes in Qt 6. We destroy it ourselves, so the
+	/* These are 32 to 40 bytes in Qt 6. We destroy them ourselves, so the
 	 * memory never crosses between C runtimes. */
 	button = calloc(1, 512);
 	qt.button_construct(button, nullptr);
+	settings_button = calloc(1, 512);
+	qt.button_construct(settings_button, nullptr);
+	row = calloc(1, 512);
+	qt.row_construct(row);
 
-	on_click = clicked;
-	slot.ref = 1;
-	slot.impl = slot_impl;
-	void *signal[2] = {qt.clicked, nullptr}; /* a pointer to member function */
-	void *connection[2] = {};
-	const int direct = 1;
-	qt.connect(connection, button, signal, button, nullptr, &slot, direct, nullptr, qt.button_meta);
-	const bool connected = connection[0] != nullptr;
-	qt.connection_destroy(connection);
-	if (!connected) {
+	/* OBS themes give the virtual camera's small button its size by this name and
+	 * its icon by this class, so ours follows every theme. OBS's own comes first
+	 * in the panel, so a search by name still finds that one. themeID: OBS 30 */
+	set_property(settings_button, "objectName", "virtualCamConfigButton");
+	set_property(settings_button, "class", "icon-gear");
+	set_property(settings_button, "themeID", "configIconSmall");
+	set_property(settings_button, "accessibleName", "DATV Tx settings");
+	qt.set_tooltip(settings_button, text_of("DATV Tx settings"));
+
+	/* After stream, record, replay and virtual camera, before Studio Mode */
+	qt.insert_layout(layout, 4, row, 0);
+	qt.set_spacing(row, 2); /* as in the row of the virtual camera */
+	qt.insert_widget(row, 0, button, 1, 0);
+	qt.insert_widget(row, 1, settings_button, 0, 0);
+	if (!connect_click(button, slot, clicked) || !connect_click(settings_button, settings_slot, settings_clicked)) {
 		controls_button_destroy();
 		return false;
 	}
-	/* After stream, record, replay and virtual camera, before Studio Mode */
-	qt.insert_widget(layout, 4, button, 0, 0);
 	qt.show(button);
+	qt.show(settings_button);
 	return true;
 }
 
@@ -199,8 +249,12 @@ void controls_button_destroy()
 	if (!button)
 		return;
 	void *b = button;
-	button = nullptr;
-	on_click = nullptr;
+	button = nullptr; /* clicks do nothing from here */
 	qt.button_destroy(b); /* also leaves the layout and disconnects */
 	free(b);
+	qt.button_destroy(settings_button);
+	free(settings_button);
+	qt.row_destroy(row); /* empty now; leaves the panel's layout */
+	free(row);
+	settings_button = row = nullptr;
 }

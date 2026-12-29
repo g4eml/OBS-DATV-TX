@@ -91,7 +91,8 @@ stay at least 1 dB below the beacon's power density.
 The **DATV Tx** button in the OBS Controls panel starts and stops with the same
 settings, without opening the window. It is red while on the air and amber while
 connecting or stopping. If a start fails, the window opens and shows the reason.
-There is no confirmation, so one click transmits.
+There is no confirmation, so one click transmits. The small gear button beside it
+opens the settings window.
 
 **Standard**: DVB-S2 carries more video in the same bandwidth and works with weaker
 signals. DVB-S is for receivers that cannot do DVB-S2. It always uses QPSK and
@@ -115,10 +116,10 @@ is selected, or the lowest if there is none. 9/10 needs normal frames.
 - Its frequency can be off by some kHz, more at higher frequencies. For narrow
   signals on 13 cm, measure it, or feed 10 MHz into CLKIN.
 
-**4000 kS/s is experimental with a Pluto.** It has been used with the F5OEO PlutoDVB2 firmware,
-but not with the standard firmware on a real radio. It is about
-4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
-standard firmware. There are two ways:
+**4000 kS/s** works with the HackRF One and with a Pluto that has the F5OEO PlutoDVB2
+firmware. With the standard Pluto firmware it is still experimental: it has not been
+tested on a real radio. It is about 4.8 to 5.4 MHz wide, so check your band plan. USB is too slow for it with the
+standard firmware. There are two ways to use it with a Pluto:
 - **A Pluto on wired gigabit Ethernet**, such as a Pluto+, with firmware that
   behaves like a standard Pluto. Set the Pluto address to `ip:` and its network
   address, for example `ip:192.168.1.50`. The plugin refuses `auto`, `usb:` and
@@ -304,7 +305,13 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   Linux on the same computer at 396, 400 and 3000 kbit/s.
 - Version 1.2.0, by the same user: the HackRF One and the UDP stream output both work with a
   Ryde receiver, and the Pluto was checked again and works.
+  The same user has also tested 4000 kS/s with the HackRF One.
   A real up-converter with its LO below the on-air frequency was also tested and works.
+- Version 1.2.1: the time between PCRs was reduced from 80 to at most 36 ms (up to 45 ms
+  below about 113 kbit/s), because an analyser flagged it. Tested in OBS 30 on Linux only, as a UDP
+  stream from 111 to 8000 kbit/s and with the emulated Pluto and simulated F5OEO firmware and HackRF.
+  The Controls panel button with its gear: seen in OBS 30 on Linux, and clicked in a copy of the
+  panel with the Windows Qt libraries and theme of OBS 33, but not in the complete Windows OBS.
 
 Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO

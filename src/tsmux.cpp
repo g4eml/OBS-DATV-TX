@@ -63,12 +63,23 @@ AudioPacking plan_audio(int bitrate, int rate)
 	return best;
 }
 
+/* Packets from one PCR to the next. Many analysers check the 40 ms that DVB
+ * recommends; MPEG allows 100 ms. A PCR packet carries video only, so at the
+ * lowest rates at least two of three packets are left for audio and tables, as long as
+ * that stays within 80 ms. */
+static uint64_t pcr_slots(double ts_bitrate)
+{
+	const double slot = 188 * 8 / ts_bitrate;
+	const uint64_t wanted = (uint64_t)(0.036 / slot), longest = (uint64_t)(0.08 / slot);
+	return std::max<uint64_t>(1, std::max(wanted, std::min<uint64_t>(3, longest)));
+}
+
 int auto_video_bitrate(double ts, int audio_bitrate, int audio_rate, double fps)
 {
 	/* A few percent in hand for encoders that overshoot */
 	double avail = ts * 0.95;
 	avail -= 2 * 1504 / 0.4 + 1504;      /* PAT, PMT, SDT */
-	avail -= 13 * 8 * 8;                 /* PCR */
+	avail -= ts / 1504 / (double)pcr_slots(ts) * 8 * 8; /* PCR */
 	avail -= plan_audio(audio_bitrate, audio_rate).ts_bitrate;
 	avail = avail * 184 / 188;           /* TS headers */
 	avail -= fps * 8 * (19 + 92);        /* PES header, tail stuffing */
@@ -305,7 +316,7 @@ void TsMux::next_packet(uint8_t *pkt, int64_t now_ns)
 	auto after = [&](double sec) { return slot + std::max<uint64_t>(1, (uint64_t)(sec * 27e6 / slot27_)); };
 
 	if (clock_running_ && slot >= next_pcr_) {
-		next_pcr_ = after(0.08);
+		next_pcr_ = slot + pcr_slots(cfg_.ts_bitrate);
 		send_pes(pkt, cfg_.video_pid, cc_video_, video_, true);
 		return;
 	}

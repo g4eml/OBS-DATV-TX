@@ -48,7 +48,7 @@ and update "What has been tested" in the README honestly.
 | `src/hackrf.cpp` | HackRF One control; libhackrf loaded at run time |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
-| `src/controls_button.cpp` | Button in the OBS Controls panel |
+| `src/controls_button.cpp` | Button in the OBS Controls panel, and the gear beside it that opens the settings |
 | `src/status_label.cpp` | Updates the status text in an open settings window |
 
 ## Transmitter rules
@@ -112,6 +112,9 @@ and update "What has been tested" in the README honestly.
   `bin\64bit` layout is legacy there. OBS 30 (Ubuntu) still needs it.
 - The multiplexer advances its clock with transmitted bits and follows the PC
   clock at most 100 ppm. Do not replace that with wall-clock PCR.
+- PCR interval: 80 ms until 2026-12-29, when a user's analyser flagged it. `pcr_slots()` now
+  keeps it at or below 36 ms. Below about 113 kbit/s it is 3 packets, so 40 to 45 ms: more
+  often would take room from audio and tables, because a PCR packet carries only video.
 - FFmpeg's AAC encoder overshoots its target by up to 60 % at low rates; the
   "fast" coder stays closer. AAC frames are grouped by `plan_audio()` so that the
   padding to whole packets does not waste the channel.
@@ -149,6 +152,8 @@ and update "What has been tested" in the README honestly.
 - The HackRF test runs natively on Windows, started from WSL: `winhost.cpp` loads the
   Windows DLL in the OBS libraries without the OBS window, from a copy in %TEMP%.
   leandvb often does not lock on short recordings; `measure.py` gives the MER.
+- Do not run `run-hackrf-sim.sh` beside several other tests: the simulated signal is interrupted
+  and leandvb can then decode for many minutes.
 - leandvb fails on short-frame 2/5 because of an error in its own table.
 - libiio's emulator accepts samples without a rate limit; `test/rate_proxy.py`
   provides one and logs the commands.
@@ -212,6 +217,14 @@ On 2026-12-29 the user reported the HackRF and UDP outputs of 1.2.0 "tested with
 Working as expected", without saying which rates, or which device modulated the UDP stream.
 The Pluto was "also checked OK" with it, without saying which firmware.
 The up-converter setting "has been tested OK" with the LO below.
+On the same day the user said 4000 kS/s "has been tested on the F5OEO firmware and the HackRF",
+so its menu entry is no longer marked experimental. The note for the standard firmware still
+says so, because that is untested on a real Pluto.
+
+Version 1.2.1: shorter PCR interval, no "experimental" at 4000 kS/s, and the gear beside the
+Controls panel button. The gear has the object name of the virtual camera's one, so that OBS
+themes size it. Emulator and simulators only, and the button also in a small program with the
+Windows Qt of OBS 33.
 
 Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.

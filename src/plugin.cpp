@@ -534,14 +534,11 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 		show(n, s2 && !by_hand);
 	show(S_ROLLOFF, s2 && !udp && !stream); /* the F5OEO firmware always uses 0.20 */
 	show("dvbs_note", !s2 && !by_hand);
-	show("fast_note", radio && obs_data_get_int(s, S_SR) > 2000);
 	std::string note = "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
 			   "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.";
-	if (udp || hackrf) {
+	if (udp || hackrf)
 		note = firmware_warning(s);
-		if (note.empty())
-			note = "Experimental: check that your receiver locks.";
-	}
+	show("fast_note", radio && obs_data_get_int(s, S_SR) > 2000 && !note.empty());
 	obs_property_set_description(obs_properties_get(p, "fast_note"), note.c_str());
 	show(S_VRATE, !obs_data_get_bool(s, S_VAUTO));
 	obs_property_set_description(obs_properties_get(p, "rates"), rate_text(s).c_str());
@@ -732,9 +729,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_modified_callback(o, on_modulation);
 	obs_properties_add_text(p, "dvbs_note", "DVB-S always uses QPSK and roll-off 0.35.", OBS_TEXT_INFO);
 	o = obs_properties_add_list(p, S_SR, "Symbol rate", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000})
+	for (int sr : {125, 250, 333, 500, 1000, 1500, 2000, 4000})
 		obs_property_list_add_int(o, (std::to_string(sr) + " kS/s").c_str(), sr);
-	obs_property_list_add_int(o, "4000 kS/s (experimental)", 4000);
 	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, "fast_note", "", OBS_TEXT_INFO);
 	o = obs_properties_add_list(p, S_MODULATION, "Modulation", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
@@ -886,7 +882,7 @@ static void on_frontend_event(enum obs_frontend_event e, void *)
 	}
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
 		output_phase_changed = on_phase;
-		if (controls_button_create(on_button))
+		if (controls_button_create(on_button, open_window))
 			update_button();
 		obs_add_tick_callback(on_tick, nullptr);
 		/* Used by the automated test only */
