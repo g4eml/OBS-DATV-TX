@@ -208,8 +208,11 @@ F5OEO control. The mode called `udp` is the F5OEO firmware, kept for old setting
 are hidden and may be invalid. Tested by us from Linux OBS,
 and from Windows with `winhost.cpp` into WSL, to test receivers only. Measure rates in WSL with
 CLOCK_MONOTONIC_RAW: its normal clock was 2 % off while it was being corrected.
+On 2026-12-29 the user reported the HackRF and UDP outputs of 1.2.0 "tested with a Ryde Rx.
+Working as expected", without saying which rates, or which device modulated the UDP stream.
+The Pluto was "also checked OK" with it, without saying which firmware.
 
-Not yet confirmed on hardware: `stream` mode into any real device, the HackRF in Windows OBS, 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
+Not yet confirmed on hardware: 4000 kS/s with standard firmware, a Pluto over Ethernet, up-converter setting, long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

@@ -302,9 +302,10 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   by hand. No packets were lost and the rate was right. The Windows
   plugin in the OBS 33.0.3 libraries, without the OBS window, did the same from Windows to
   Linux on the same computer at 396, 400 and 3000 kbit/s.
+- Version 1.2.0, by the same user: the HackRF One and the UDP stream output both work with a
+  Ryde receiver, and the Pluto was checked again and works.
 
-Not tested: a UDP stream into a real modulator; the HackRF in the complete Windows OBS, on Linux or into a real receiver, and
-runs longer than 5 minutes with it; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
+Not tested: a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet, a real
 up-converter, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
 
