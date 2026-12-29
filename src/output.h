@@ -4,7 +4,7 @@
 #include <string>
 
 #define DATV_OUTPUT_ID "datv_tx_output"
-#define VERSION "1.3.1"
+#define VERSION "1.4.0"
 
 #define plog(level, fmt, ...) blog(level, "[datv-tx] " fmt, ##__VA_ARGS__)
 

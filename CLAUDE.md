@@ -267,6 +267,8 @@ another computer. Tested by us in the same way with driver 1.4.0.1. The FTDI 1.3
 The user then reported "Tested OK. Using Driver V1.4" from the other computer, without saying which
 rates, frequencies or functions.
 
+Version 1.4.0, the first release with the LimeSDR Mini, is 1.3.1 with only the number changed.
+
 Not yet confirmed on hardware: the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 

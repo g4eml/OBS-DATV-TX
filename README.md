@@ -363,6 +363,7 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   1 minute at 4000 kS/s without an interruption, choosing it by its serial number, and a crash on the air.
 - Version 1.3.1 with the LimeSDR Mini and FTDI's driver 1.4: works on a second Windows computer,
   reported by the same user.
+- Version 1.4.0 is 1.3.1 with only the version number changed.
 
 Not tested: a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
