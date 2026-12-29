@@ -264,8 +264,10 @@ UDP and HackRF: emulator and simulators only since the change.
 
 Version 1.3.1: works with FTDI's driver, because the user reported that 1.3.0 did not find the Lime on
 another computer. Tested by us in the same way with driver 1.4.0.1. The FTDI 1.3 driver is untested.
+The user then reported "Tested OK. Using Driver V1.4" from the other computer, without saying which
+rates, frequencies or functions.
 
-Not yet confirmed on hardware: the Lime in Windows OBS, on Linux, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
+Not yet confirmed on hardware: the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

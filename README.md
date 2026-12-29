@@ -361,8 +361,10 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   Mini with FTDI's driver 1.4.0.1: 24 starts one after the other, DVB-S2 at 333 kS/s on 437 and
   2409.25 MHz, at 1000, 2000 and 4000 kS/s and DVB-S at 1000 kS/s on 437 MHz, 5 minutes at 1000 and
   1 minute at 4000 kS/s without an interruption, choosing it by its serial number, and a crash on the air.
+- Version 1.3.1 with the LimeSDR Mini and FTDI's driver 1.4: works on a second Windows computer,
+  reported by the same user.
 
-Not tested: a LimeSDR Mini in the complete Windows OBS or on Linux, a LimeSDR Mini 2, a LimeSDR
+Not tested: a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
