@@ -3,7 +3,8 @@
 #   fake_f5oeo.py broker_address ts_file [--call=X] [--fault=F] [--fw=tezuka]
 # --fw=tezuka: the Tezuka firmware (pluto-ori-ps, branch tezukadvb, d76565f). There
 # "mute 1" also pauses the modulator while its queue goes on filling, and the
-# firmware mutes itself when it leaves "pass".
+# firmware mutes itself when it leaves "pass". It also stores the callsign another way.
+#         noflash  Tezuka repeats a new callsign, but does not store it
 # Faults: nomode   the modulator never starts
 #         drop     it falls back to "pass" 4 s after the transmitter goes on
 #         stall    the modulator stops 1.5 s after each of its first two starts
@@ -114,6 +115,21 @@ def command(k, v):
     elif k in st: st[k] = v; pub(k, v)
     else: bad('unknown command ' + k)
 
+def tezuka_command(topic, v): # api_controller.sh
+    global env_call
+    if topic == 'cmd/operator/callsign' and all(c.isalnum() or c in '_-' for c in v):
+        state('operator/callsign', v)
+        if FAULT != 'noflash': threading.Timer(.8, store, (v,)).start()
+    elif topic == 'cmd/system/reboot':
+        log('restarts with callsign', env_call)
+
+def store(v):
+    global env_call
+    env_call = v; log('stored callsign', v)
+
+def state(k, v): send(0x30, s16(('state/' + k).encode()) + v.encode())
+
+env_call = CALL
 def telemetry():
     while True:
         time.sleep(1)
@@ -125,6 +141,7 @@ def telemetry():
         try:
             pub('system/version', 'PlutoDVB2-simulated(F5OEO)')
             for k, v in list(st.items()): pub(k, v)
+            if TEZUKA and int(time.monotonic()) % 2: state('main/fw_version', 'tezuka-simulated'); state('operator/callsign', env_call)
         except OSError: pass
 
 def finish(*_):
@@ -137,7 +154,7 @@ threading.Thread(target=telemetry, daemon=True).start()
 while True: # reconnects, like the firmware
     try:
         with lock: m = socket.create_connection((HOST, 1883))
-        send(0x10, s16(b'MQTT') + b'\4\2\0\0' + s16(b'')); send(0x82, b'\0\1' + s16(b'cmd/pluto/#') + b'\1')
+        send(0x10, s16(b'MQTT') + b'\4\2\0\0' + s16(b'')); send(0x82, b'\0\1' + s16(b'cmd/#' if TEZUKA else b'cmd/pluto/#') + b'\1')
         buf = b''
         while True:
             d = m.recv(4096)
@@ -154,6 +171,7 @@ while True: # reconnects, like the firmware
                 l = b[0] << 8 | b[1]; topic = b[2:2 + l].decode(); b = b[2 + l:]
                 if t & 6: send(0x40, b[:2]); b = b[2:]
                 root = 'cmd/pluto/%s/' % CALL
-                if topic == 'cmd/pluto/call': log('new callsign', b.decode())
+                if TEZUKA and not topic.startswith('cmd/pluto/'): tezuka_command(topic, b.decode())
+                elif topic == 'cmd/pluto/call': log('nothing listens to this' if TEZUKA else 'new callsign', b.decode())
                 elif topic.startswith(root): command(topic[len(root):], b.decode())
     except OSError: time.sleep(.3)

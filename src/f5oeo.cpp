@@ -75,10 +75,16 @@ public:
 			if (connack_ != 0)
 				return false;
 		}
-		p.clear();
-		p += (char)0;
-		p += (char)1; /* packet number */
-		put_string(p, subscribe);
+		return this->subscribe(subscribe);
+	}
+
+	bool subscribe(const std::string &topics)
+	{
+		std::string p;
+		const uint16_t id = next_id();
+		p += (char)(id >> 8);
+		p += (char)(id & 0xFF);
+		put_string(p, topics);
 		p += (char)0; /* QoS */
 		return send_packet(0x82, p);
 	}
@@ -409,7 +415,31 @@ std::string F5oeoTx::store_callsign(const std::string &host, const std::string &
 		m.close(true);
 		return "The Pluto already has the callsign " + call + ".";
 	}
-	const bool sent = m.publish("cmd/pluto/call", want);
+	/* The Tezuka firmware ignores PlutoDVB2's command and has its own, which PlutoDVB2
+	 * ignores. It repeats the callsign at once, and from then on reports every 2 s
+	 * what is really stored. It does not restart by itself. */
+	const std::string stored = "state/operator/callsign";
+	const auto is_stored = [&](const std::map<std::string, std::string> &v) {
+		auto i = v.find(stored);
+		return i != v.end() && i->second == want;
+	};
+	m.subscribe("state/main/#");
+	m.subscribe(stored);
+	m.publish("cmd/operator/callsign", want);
+	bool sent = m.wait(3000, is_stored, nullptr);
+	if (sent) {
+		m.forget(stored);
+		sent = m.wait(10000, is_stored, nullptr) && m.publish("cmd/system/reboot", "1");
+	} else if (!m.wait(0, [](const std::map<std::string, std::string> &v) {
+			   auto i = v.lower_bound("state/");
+			   return i != v.end() && !i->first.compare(0, 6, "state/");
+		   }, nullptr)) {
+		sent = m.publish("cmd/pluto/call", want);
+	} else if (want.find('/') != std::string::npos) {
+		return "The Tezuka firmware does not accept a callsign with \"/\". Enter it without.";
+	}
+	if (!sent && !m.lost())
+		return "The Tezuka firmware did not store the callsign. Set it in its Dashboard and restart it.";
 	m.close(true);
 	return sent ? "The Pluto now stores the callsign " + want + " and restarts. Wait about half a minute."
 		    : "Lost contact with the Pluto.";

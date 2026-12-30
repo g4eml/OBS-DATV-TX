@@ -174,7 +174,9 @@ version 0.5.16.7 on a Pluto+. Start with a dummy load.
   The plugin shows a warning, but transmits.
 - The **Tezuka firmware** (github.com/F5OEO/tezuka_fw) takes the same commands on boards where it
   supports DATV, such as the LibreSDR. Use this setting for it too. We have only tried it with a
-  simulation; one user reported a broken picture at 4000 kS/s before version 1.5.1. Tezuka
+  simulation; one user reported a broken picture at 4000 kS/s before version 1.5.1. Use Tezuka
+  0.3.21 or newer: users of a LibreSDR reported interrupted signals or no picture with 0.3.17 to 0.3.20. It
+  does not accept a callsign with "/". Before version 1.5.2, "Store callsign in the Pluto" did nothing on Tezuka. Tezuka
   renumbers the packets, so a receiver shows no errors if some are lost on the network.
 - Do not control the Pluto with another program at the same time. If the mode or
   the transmitter is changed, the plugin stops.
@@ -390,6 +392,7 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   signal and leandvb decoded it without packet errors: DVB-S2 QPSK 3/4 at 333, 1000 and 4000 kS/s,
   8PSK 2/3 at 1000 kS/s, DVB-S 7/8 at 1000 kS/s, and DVB-S2 straight after DVB-S. These were short
   recordings. The transmitter was off after each stop, and when the program was killed on the air.
+- Version 1.5.2 can store the callsign in the Tezuka firmware. Only with simulated firmware.
 
 Not tested: the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,

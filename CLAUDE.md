@@ -164,6 +164,9 @@ and update "What has been tested" in the README honestly.
   also pauses the modulator while its queue (100 frames) fills, and leaving "pass" mutes by itself. So
   `open()` sends `tx/stream/run 1` after the mute, before it watches the modulator. For DVB-S2 it no longer
   corrects the PCR for its padding, and it rewrites continuity counters, which hides lost UDP packets.
+  The callsign: nothing listens to `cmd/pluto/call`; it is `cmd/operator/callsign` (since 2026-07-31, no "/"), then
+  `cmd/system/reboot`. `state/operator/callsign` is an echo at first, then every 2 s what is really stored. `store_callsign()` tries
+  that first. Its issues 419 and 431: DVB-S2 broken in its FPGA from 0.3.17 to 0.3.20, on the LibreSDR too, fixed in 0.3.21.
 - The simulator only knows what we have read or seen. Try new commands on a real
   Pluto one by one, muted.
 - HackRF: a thin USB cable made its transmit input jam (transfers accepted by libhackrf,
@@ -299,6 +302,8 @@ whether it was the cause is not known. Tezuka: simulator only. PlutoDVB2 0.5.16.
 Pluto+ (dummy load, Windows DLL without the OBS window), see the README; the stall after DVB-S happened twice and was
 retried while muted. To record the F5OEO mode with the Pluto's own receiver: leave the sample rate alone (it was
 32, 32 and 4 times the symbol rate at 333, 1000 and 4000 kS/s), receiver gain 71 and level -10 dB; at -30 dB too little leaks.
+
+Version 1.5.2: "Store callsign" also works with Tezuka. Simulators only.
 
 Not yet confirmed on hardware: Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
