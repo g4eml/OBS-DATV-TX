@@ -384,8 +384,12 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   The other modes of 1.5.0: on the emulator and the simulators only.
 - Version 1.5.0 works in Windows OBS with its own libiio, reported by the same user.
 - Version 1.5.1 keeps the modulator of the Tezuka firmware running before the transmitter goes on, so
-  that no old signal is sent first. Only with simulated PlutoDVB2 and Tezuka firmware, in
-  OBS 30 on Linux; not on a real LibreSDR or Pluto.
+  that no old signal is sent first. Tezuka: only simulated, in OBS 30 on Linux, not on a real LibreSDR.
+  F5OEO PlutoDVB2 0.5.16.7 on a real Pluto+ over USB, on 437 MHz into a dummy load: the Windows plugin in
+  the OBS 33.0.3 libraries on Windows, without the OBS window. The Pluto's own receiver recorded the
+  signal and leandvb decoded it without packet errors: DVB-S2 QPSK 3/4 at 333, 1000 and 4000 kS/s,
+  8PSK 2/3 at 1000 kS/s, DVB-S 7/8 at 1000 kS/s, and DVB-S2 straight after DVB-S. These were short
+  recordings. The transmitter was off after each stop, and when the program was killed on the air.
 
 Not tested: the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,

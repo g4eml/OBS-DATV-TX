@@ -295,7 +295,10 @@ libiio shows its own version is in use", without saying which rates or functions
 
 Version 1.5.1: a user with a LibreSDR and Tezuka reported that 4000 kS/s in F5OEO mode almost worked, with a
 broken and freezing picture (Tezuka version, FEC and receiver not known). The queue described above is fixed, but
-whether it was the cause is not known. Simulators only.
+whether it was the cause is not known. Tezuka: simulator only. PlutoDVB2 0.5.16.7 tested by us on the user's
+Pluto+ (dummy load, Windows DLL without the OBS window), see the README; the stall after DVB-S happened twice and was
+retried while muted. To record the F5OEO mode with the Pluto's own receiver: leave the sample rate alone (it was
+32, 32 and 4 times the symbol rate at 333, 1000 and 4000 kS/s), receiver gain 71 and level -10 dB; at -30 dB too little leaks.
 
 Not yet confirmed on hardware: Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
