@@ -542,8 +542,14 @@ bool F5oeoTx::open(const Config &cfg, std::string &err)
 	for (int i = 0; i < 8; i++) {
 		if (!set("tx/stream/mode", mode_, err))
 			return false;
+		/* In the Tezuka firmware "mute" also pauses the modulator, and changing the
+		 * mode mutes it. Our stream would then wait in its queue and go out late, and
+		 * a modulator that stalls would not be noticed here. So let it run, still
+		 * switched off. For PlutoDVB2 this changes nothing. */
+		if (!set("tx/mute", "1", err) || !set("tx/stream/run", "1", err))
+			return false;
 		if (!confirm("tx/stream/mode", [&](const std::string &s) { return s != mode_; }, 2500))
-			return !stop_ && !mqtt_->lost() && set("tx/mute", "1", err);
+			return !stop_ && !mqtt_->lost();
 		if (!set("tx/stream/mode", "pass", err))
 			return false;
 	}

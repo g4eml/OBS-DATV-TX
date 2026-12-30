@@ -172,6 +172,10 @@ version 0.5.16.7 on a Pluto+. Start with a dummy load.
 - At 4000 kS/s this firmware version leaves gaps in the signal with QPSK 5/6, and
   with QPSK 2/3 without pilots, both with normal frames. Receivers may not lock.
   The plugin shows a warning, but transmits.
+- The **Tezuka firmware** (github.com/F5OEO/tezuka_fw) takes the same commands on boards where it
+  supports DATV, such as the LibreSDR. Use this setting for it too. We have only tried it with a
+  simulation; one user reported a broken picture at 4000 kS/s before version 1.5.1. Tezuka
+  renumbers the packets, so a receiver shows no errors if some are lost on the network.
 - Do not control the Pluto with another program at the same time. If the mode or
   the transmitter is changed, the plugin stops.
 
@@ -379,8 +383,11 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   In one of about 80 starts it was not found on USB, so the plugin now tries again.
   The other modes of 1.5.0: on the emulator and the simulators only.
 - Version 1.5.0 works in Windows OBS with its own libiio, reported by the same user.
+- Version 1.5.1 keeps the modulator of the Tezuka firmware running before the transmitter goes on, so
+  that no old signal is sent first. Only with simulated PlutoDVB2 and Tezuka firmware, in
+  OBS 30 on Linux; not on a real LibreSDR or Pluto.
 
-Not tested: a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
+Not tested: the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.

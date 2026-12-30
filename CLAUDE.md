@@ -19,6 +19,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run.sh '{"standard":"DVB-S","fec":"3/4"}'       # DVB-S
     ./test/run-f5oeo.sh       # F5OEO mode: real MQTT broker, simulated firmware
     ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
+    ./test/run-f5oeo.sh '{}' --fw=tezuka  # simulated Tezuka firmware instead
     ./test/run-stream.sh      # "stream" mode: plain UDP to a test receiver
     ./test/run-radio-sim.sh hackrf|lime  # simulated radio; 5th argument: a fault, see fake_*.c
     ./test/run-radio.sh hackrf|lime      # REAL radio, TRANSMITS: 40 dB into a Pluto's RX. See the script
@@ -158,6 +159,11 @@ and update "What has been tested" in the README honestly.
   muted and retries. At 4000 kS/s QPSK 5/6 and 2/3 (2/3 without pilots only), normal
   frames, have extra symbols in every frame. The user wants a warning for that, not a
   refusal: other firmware versions may be better.
+- Tezuka firmware (github.com/F5OEO/tezuka_fw, DATV only on Zynq 7020 boards; pluto-ori-ps branch `tezukadvb`,
+  read at d76565f, never run by us): same topics, and it also reports "PlutoDVB2-...(F5OEO)". `tx/mute 1`
+  also pauses the modulator while its queue (100 frames) fills, and leaving "pass" mutes by itself. So
+  `open()` sends `tx/stream/run 1` after the mute, before it watches the modulator. For DVB-S2 it no longer
+  corrects the PCR for its padding, and it rewrites continuity counters, which hides lost UDP packets.
 - The simulator only knows what we have read or seen. Try new commands on a real
   Pluto one by one, muted.
 - HackRF: a thin USB cable made its transmit input jam (transfers accepted by libhackrf,
@@ -287,7 +293,11 @@ firmware, dummy load), natively on Windows but without the OBS window; see the R
 emulator and simulators only since the change. The user then reported it "tested OK on Windows OBS,
 libiio shows its own version is in use", without saying which rates or functions.
 
-Not yet confirmed on hardware: the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
+Version 1.5.1: a user with a LibreSDR and Tezuka reported that 4000 kS/s in F5OEO mode almost worked, with a
+broken and freezing picture (Tezuka version, FEC and receiver not known). The queue described above is fixed, but
+whether it was the cause is not known. Simulators only.
+
+Not yet confirmed on hardware: Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

@@ -1,6 +1,9 @@
 # Simulates the MQTT side of the F5OEO PlutoDVB2 firmware (written after the
 # source of release 0.5.16.7) and checks the plugin's use of the transmitter.
-#   fake_f5oeo.py broker_address ts_file [--call=X] [--fault=F]
+#   fake_f5oeo.py broker_address ts_file [--call=X] [--fault=F] [--fw=tezuka]
+# --fw=tezuka: the Tezuka firmware (pluto-ori-ps, branch tezukadvb, d76565f). There
+# "mute 1" also pauses the modulator while its queue goes on filling, and the
+# firmware mutes itself when it leaves "pass".
 # Faults: nomode   the modulator never starts
 #         drop     it falls back to "pass" 4 s after the transmitter goes on
 #         stall    the modulator stops 1.5 s after each of its first two starts
@@ -9,6 +12,7 @@
 import socket, struct, sys, threading, time, signal
 opt = dict(a[2:].split('=', 1) for a in sys.argv[3:])
 CALL, FAULT, HOST = opt.get('call', 'TEST'), opt.get('fault', ''), sys.argv[1]
+TEZUKA = opt.get('fw') == 'tezuka'
 f32 = lambda x: struct.unpack('f', struct.pack('f', float(x)))[0]
 T0 = time.monotonic()
 problems, wrote = [], open(sys.argv[2], 'wb')
@@ -18,6 +22,7 @@ st = {'tx/gain': '-10.000000', 'tx/mute': '0', 'tx/frequency': '2400000000', 'tx
       'tx/dvbs2/tssourcemode': '0', 'tx/dvbs2/tssourceaddress': '230.10.0.1:1234', 'tx/finalsr': '0'}
 FEC = '1/4 1/3 2/5 1/2 3/5 2/3 3/4 4/5 5/6 8/9 9/10'.split()
 starts, stall_at = 0, 0
+queue, queue_t, purges = 0.0, time.monotonic(), 0 # packets waiting for the modulator
 lock, packets, keyed_at, ours, sock = threading.RLock(), 0, None, False, None
 
 def log(*a): print('%7.2f' % (time.monotonic() - T0), *a, flush=True)
@@ -32,6 +37,20 @@ def send(t, b):
     with lock: m.sendall(pkt(t, b))
 def pub(k, v, root='dt'): send(0x30, s16(('%s/pluto/%s/%s' % (root, CALL, k)).encode()) + v.encode())
 
+def update_queue(new=0):
+    # Packets waiting: it drains at the rate of the channel, only while the modulator runs
+    global queue, queue_t, purges
+    now = time.monotonic(); dt, queue_t = now - queue_t, now
+    a, b = map(int, st['tx/dvbs2/fec'].split('/')); fec = a / b; sr = float(st['tx/dvbs2/sr'])
+    if st['tx/stream/mode'] == 'dvbs': rate, frame = sr * 2 * fec / 1632, 1
+    else:
+        rate = sr * (3 if st['tx/dvbs2/constel'] == '8psk' else 2) * fec / 1504
+        frame = (64800 if st['tx/dvbs2/frame'] == 'long' else 16200) * fec / 1504
+    if st['tx/stream/run'] == '1': queue = max(0, queue - rate * dt)
+    queue += new
+    if queue >= 100 * frame: queue = frame; purges += 1
+    return queue / rate if rate else 0 # seconds
+
 def listen(addr):
     global sock
     ip, port = addr.split(':')
@@ -41,8 +60,19 @@ def listen(addr):
         while True:
             d = k.recv(2000)
             if len(d) != 1316 or any(d[i] != 0x47 for i in range(0, 1316, 188)): bad('bad UDP packet')
-            if st['tx/stream/mode'].startswith('dvbs'): packets += 7; wrote.write(d); wrote.flush()
+            if st['tx/stream/mode'].startswith('dvbs'):
+                packets += 7; wrote.write(d); wrote.flush()
+                with lock: update_queue(7)
     threading.Thread(target=rx, args=(sock,), daemon=True).start()
+
+def arm_stall(): # the modulator can only stall once it is running
+    global stall_at
+    if FAULT == 'stall' and starts <= 2 and st['tx/stream/mode'] != 'pass' and st['tx/stream/run'] == '1' and not stall_at:
+        stall_at = time.monotonic() + 1.5
+
+def run(v):
+    with lock: update_queue(); st['tx/stream/run'] = '0' if v == '0' else '1'
+    arm_stall()
 
 def command(k, v):
     global keyed_at, ours, starts, stall_at
@@ -58,9 +88,14 @@ def command(k, v):
             if float(st['tx/gain']) > -89: bad('switched on without full attenuation')
             if not packets or not st['tx/stream/mode'].startswith('dvbs'): bad('switched on without a signal')
             keyed_at = time.monotonic(); log('--- transmitter and PTT ON,', packets, 'packets received before')
+            with lock: late = update_queue()
+            log('    old signal waiting: %.2f s, queue purged %d times' % (late, purges))
+            if late > .3 or purges: bad('goes on the air with old signal in the queue')
         elif FAULT == 'stuck' and keyed_at: return
         elif on: log('--- transmitter and PTT OFF')
         st[k] = v; pub(k, v)
+        if TEZUKA: run('0' if v == '1' else '1')
+    elif k == 'tx/stream/run': run(v); pub(k, st[k])
     elif k == 'tx/frequency': st[k] = '%.0f' % f32(v); pub(k, st[k])
     elif k == 'tx/sr': time.sleep(.3); st['tx/finalsr'] = '%.0f' % f32(v); pub('tx/finalsr', st['tx/finalsr'])
     elif k == 'tx/dvbs2/sr': st[k] = '%.0f' % int(v); pub('tx/sr', '%.0f' % f32(4 * int(v)), 'cmd')
@@ -70,8 +105,9 @@ def command(k, v):
     elif k == 'tx/stream/mode':
         time.sleep(.1)
         if v != st[k] and not (FAULT == 'nomode' and v != 'pass'): 
-            st[k] = v; pub(k, v)
-            if v != 'pass': starts += 1; stall_at = time.monotonic() + 1.5 if FAULT == 'stall' and starts <= 2 else 0
+            if TEZUKA and st[k] == 'pass': pub('tx/mute', '1', 'cmd')
+            st[k] = v; pub(k, v); stall_at = 0
+            if v != 'pass': starts += 1; arm_stall()
     elif k == 'tx/dvbs2/tssourceaddress': st[k] = v; listen(v); pub(k, v)
     elif k == 'tx/dvbs2/digitalgain' and not st['tx/stream/mode'].startswith('dvbs2'): # seen on a real Pluto+
         bad('digitalgain while the modulator is off hangs the Pluto'); finish()
@@ -82,7 +118,9 @@ def telemetry():
     while True:
         time.sleep(1)
         if FAULT == 'drop' and keyed_at and time.monotonic() - keyed_at > 4: st['tx/stream/mode'] = 'pass'
-        if stall_at and time.monotonic() > stall_at: st['tx/stream/mode'] = 'pass'
+        if stall_at and time.monotonic() > stall_at:
+            if st['tx/mute'] == '0': bad('the modulator stalled on the air')
+            st['tx/stream/mode'] = 'pass'
         if FAULT == 'silent': continue
         try:
             pub('system/version', 'PlutoDVB2-simulated(F5OEO)')
