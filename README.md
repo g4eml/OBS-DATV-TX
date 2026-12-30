@@ -145,7 +145,8 @@ is selected, or the lowest if there is none. 9/10 needs normal frames.
 - All symbol rates work over USB 3, also 4000 kS/s.
 
 **Muntjac** (not yet tested on a real one)
-- DVB-S2 only, at 125, 250, 333, 500 and 1000 kS/s, and 8PSK only up to 500 kS/s. The roll-off is
+- DVB-S2 only, at 125, 250, 333, 500 and 1000 kS/s, and 8PSK only up to 500 kS/s.
+  What it cannot do is greyed out. For 8PSK, choose 500 kS/s or less first. The roll-off is
   always 0.35, so the signal is wider than with 0.20: 450 kHz at 333 kS/s.
 - It transmits on 389.5 to 510, 779 to 1020 and 2400 to 2483.5 MHz.
 - Leave the serial number empty unless you have more than one. You can also enter the port, for

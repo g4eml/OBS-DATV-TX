@@ -494,8 +494,70 @@ static std::string freq_text(obs_data_t *s)
 	return b;
 }
 
+static void fill_fec(obs_property_t *list, const std::vector<FecOption> &options)
+{
+	obs_property_list_clear(list);
+	for (auto &f : options)
+		obs_property_list_add_string(list, f.name, f.name);
+}
+
+static void update_fec(obs_properties_t *p, obs_data_t *s)
+{
+	const auto options = fec_options(obs_data_get_string(s, S_STANDARD), obs_data_get_string(s, S_MODULATION));
+	const std::string fec = obs_data_get_string(s, S_FEC), use = closest_fec(options, fec);
+	fill_fec(obs_properties_get(p, S_FEC), options);
+	if (!use.empty() && use != fec)
+		obs_data_set_string(s, S_FEC, use.c_str());
+}
+
+/* Greys out what the radio cannot transmit. If that was chosen, for another radio, it
+ * becomes DVB-S2 and the nearest lower symbol rate. */
+static void limit_choices(obs_properties_t *p, obs_data_t *s)
+{
+	obs_data_t *t = obs_data_create(); /* to ask about one choice at a time */
+	obs_data_set_string(t, S_MODE, obs_data_get_string(s, S_MODE));
+	auto reset = [&] {
+		obs_data_set_string(t, S_STANDARD, obs_data_get_string(s, S_STANDARD));
+		obs_data_set_string(t, S_MODULATION, obs_data_get_string(s, S_MODULATION));
+		obs_data_set_int(t, S_SR, obs_data_get_int(s, S_SR));
+	};
+	auto each = [&](const char *name, auto choose) {
+		obs_property_t *list = obs_properties_get(p, name);
+		for (size_t i = 0; i < obs_property_list_item_count(list); i++) {
+			choose(list, i);
+			obs_property_list_item_disable(list, i, !radio_limit(t).empty());
+		}
+		reset();
+	};
+
+	obs_data_set_string(t, S_MODULATION, "QPSK");
+	obs_data_set_int(t, S_SR, 333); /* so that only the standard counts */
+	each(S_STANDARD, [&](obs_property_t *l, size_t i) { obs_data_set_string(t, S_STANDARD, obs_property_list_item_string(l, i)); });
+	obs_data_set_string(t, S_MODULATION, "QPSK");
+	obs_data_set_int(t, S_SR, 333);
+	if (!radio_limit(t).empty()) {
+		obs_data_set_string(s, S_STANDARD, "DVB-S2");
+		update_fec(p, s);
+	}
+	reset();
+
+	long long best = 0;
+	each(S_SR, [&](obs_property_t *l, size_t i) {
+		const long long sr = obs_property_list_item_int(l, i);
+		obs_data_set_int(t, S_SR, sr);
+		if (sr <= obs_data_get_int(s, S_SR) && radio_limit(t).empty())
+			best = sr;
+	});
+	if (!radio_limit(t).empty() && best)
+		obs_data_set_int(s, S_SR, best);
+	reset();
+	each(S_MODULATION, [&](obs_property_t *l, size_t i) { obs_data_set_string(t, S_MODULATION, obs_property_list_item_string(l, i)); });
+	obs_data_release(t);
+}
+
 static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 {
+	limit_choices(p, s);
 	const std::string mode = obs_data_get_string(s, S_MODE);
 	const bool pluto = mode == "pluto", udp = mode == "udp", hackrf = mode == "hackrf", lime = mode == "lime",
 		   muntjac = mode == "muntjac", stream = mode == "stream";
@@ -552,21 +614,10 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	return true;
 }
 
-static void fill_fec(obs_property_t *list, const std::vector<FecOption> &options)
-{
-	obs_property_list_clear(list);
-	for (auto &f : options)
-		obs_property_list_add_string(list, f.name, f.name);
-}
-
 /* Standard or modulation changed: each has its own code rates */
 static bool on_modulation(obs_properties_t *p, obs_property_t *o, obs_data_t *s)
 {
-	const auto options = fec_options(obs_data_get_string(s, S_STANDARD), obs_data_get_string(s, S_MODULATION));
-	const std::string fec = obs_data_get_string(s, S_FEC), use = closest_fec(options, fec);
-	fill_fec(obs_properties_get(p, S_FEC), options);
-	if (!use.empty() && use != fec)
-		obs_data_set_string(s, S_FEC, use.c_str());
+	update_fec(p, s);
 	return on_change(p, o, s);
 }
 
@@ -730,7 +781,7 @@ static obs_properties_t *control_properties(void *data)
 				"Above 3 GHz its signal is not clean: use QPSK with FEC 1/2 to 2/3.",
 				OBS_TEXT_INFO);
 	obs_properties_add_text(p, "muntjac_note", "The Muntjac has no PTT output. It transmits on 389.5 to 510, 779 to 1020 and 2400 to 2483.5 MHz, always with roll-off 0.35. "
-				"Its level changes in steps of 1 dB. Below 1100 MHz it needs a band-pass filter.",
+				"Its level changes in steps of 1 dB. 8PSK works up to 500 kS/s. Below 1100 MHz it needs a band-pass filter.",
 				OBS_TEXT_INFO);
 	obs_properties_add_bool(p, S_PTT, "Drive GPO0 high while transmitting (PTT)");
 
