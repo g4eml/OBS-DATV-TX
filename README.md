@@ -7,6 +7,9 @@ QPSK 2/3, roll-off 0.20.
 
 You need an amateur licence that covers the frequency you use.
 
+This development branch also has a first version of support for the Muntjac SDR. **It has never been
+used with a real Muntjac**, only with a simulated one.
+
 ## Install on Windows (OBS 33.x, 64-bit)
 
 1. Close OBS.
@@ -21,8 +24,9 @@ You need an amateur licence that covers the frequency you use.
 | ADALM-Pluto | The Pluto USB driver from Analog Devices: github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases |
 | HackRF One | Windows installs it by itself |
 | LimeSDR Mini | FTDI's D3XX driver. Windows usually installs it when you plug the Lime in. If not, get it from ftdichip.com |
+| Muntjac | None. Windows shows it as a COM port |
 
-The libraries for all three are included. You do not need to install libiio, LimeSuite or Zadig. If
+The libraries for the first three are included. You do not need to install libiio, LimeSuite or Zadig. If
 libiio is already installed for other programs, it can stay: the plugin uses its own copy. For the
 Lime, the WinUSB and libusbK drivers that Zadig installs should work too.
 
@@ -77,6 +81,7 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
      Old versions of the F5OEO firmware that only accept RTMP do not work.
    - **HackRF One**: the plugin does the modulation itself. See "HackRF One" below.
    - **LimeSDR Mini**: the plugin does the modulation itself. See "LimeSDR Mini" below.
+   - **Muntjac**: the plugin makes the DVB-S2 symbols and the Muntjac does the rest. See "Muntjac" below.
    - **UDP stream to another device**: the plugin sends a transport stream and controls
      nothing else. See "UDP stream to another device" below.
    - **Test: transport stream file**: no radio. Play the result in VLC.
@@ -138,6 +143,23 @@ is selected, or the lowest if there is none. 9/10 needs normal frames.
 - The signal is very clean up to 1.3 GHz, good on 2.4 GHz, and poor above 3 GHz, because the
   Lime's oscillator is disturbed by its own signal. Use QPSK with a low FEC there.
 - All symbol rates work over USB 3, also 4000 kS/s.
+
+**Muntjac** (not yet tested on a real one)
+- DVB-S2 only, at 125, 250, 333, 500 and 1000 kS/s, and 8PSK only up to 500 kS/s. The roll-off is
+  always 0.35, so the signal is wider than with 0.20: 450 kHz at 333 kS/s.
+- It transmits on 389.5 to 510, 779 to 1020 and 2400 to 2483.5 MHz.
+- Leave the serial number empty unless you have more than one. You can also enter the port, for
+  example `COM5`. Try it without a USB hub if it is not found.
+- The output level goes from -20 to 0 dB in steps of 1 dB. According to the BATC wiki, 0 dB is about
+  +5 dBm. This is power setting 20, the highest that Portsdown uses, because the signal is distorted
+  above that. Below about -5 dB it is cleaner. -20 dB is still about -13 dBm, and it does not go lower.
+- It has no PTT output, so an external amplifier needs another way to be switched.
+- Each Muntjac has a file with values that suppress its carrier, for example `E46164855B312430.mjo`.
+  They are in the Portsdown software, in `src/muntjac/cal_files` of github.com/davecrump/portsdown4.
+  Copy the one with your serial number, which is in the OBS log, to
+  `C:\ProgramData\obs-studio\plugins\datv-tx\data\muntjac\` (create the last folder). It works without
+  the file too, with a stronger carrier. The log says whether it was found. The files cover 430 to
+  450 MHz and 2.4 GHz.
 
 **4000 kS/s** works with the HackRF One, the LimeSDR Mini and with a Pluto that has the F5OEO PlutoDVB2
 firmware. With the standard Pluto firmware it is still experimental: it has not been
@@ -249,9 +271,12 @@ voltage logic signal and needs a transistor or optocoupler.
   lowest gain with the amplifier off, and goes back to that before it is switched off.
 - The LimeSDR Mini is set to its lowest output level before its transmitter is switched on, and
   again before it is switched off.
+- The Muntjac starts at its lowest power setting, which is only 20 dB below full output, and goes back to
+  that before it is switched off. According to its firmware it switches itself off within a second if OBS
+  crashes. This was only simulated, so do not rely on it.
 - The Pluto itself may radiate a little when it is powered up. Switch the
   amplifier on after it.
-- The outputs of the Pluto, the HackRF and the LimeSDR Mini are not filtered. Use a suitable band-pass filter before an
+- The outputs of the Pluto, the HackRF, the LimeSDR Mini and the Muntjac are not filtered. Use a suitable band-pass filter before an
   amplifier.
 
 ## If something goes wrong
@@ -271,6 +296,7 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
 | "The signal was interrupted" | Close other programs, or move the radio to another USB port |
 | "No LimeSDR Mini found", or "it has the wrong driver" | Look in the Windows Device Manager whether it has a driver. If not, install the D3XX driver from ftdichip.com. Close other programs that use the Lime. Unplug it and plug it in again |
 | "The LimeSDR Mini rejected ..." | Unplug it and plug it in again |
+| "No Muntjac found" | Look for a COM port in the Windows Device Manager. Connect it without a hub |
 | "No answer on MQTT port 1883" | Wrong address, the standard firmware, or the Pluto is still starting |
 
 ## What has been tested
@@ -393,8 +419,13 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   8PSK 2/3 at 1000 kS/s, DVB-S 7/8 at 1000 kS/s, and DVB-S2 straight after DVB-S. These were short
   recordings. The transmitter was off after each stop, and when the program was killed on the air.
 - Version 1.5.2 can store the callsign in the Tezuka firmware. Only with simulated firmware.
+- Muntjac (after 1.5.2, not released): **no real Muntjac**. In OBS 30 on Linux with a simulation written after the driver in
+  Portsdown and the machine code of its firmware 1v0p. DVB-S2 QPSK at 125, 250, 333 and 1000 kS/s, 8PSK at 333
+  and 500 kS/s, with short frames and pilots, decoded by leandvb without packet errors. Also level changes, a
+  crash of OBS, a pulled cable, errors, interruptions and a wrong clock. The frame headers of all modes are the
+  same as in the Portsdown encoder. The Windows plugin was built, but has only searched for a Muntjac that was not there.
 
-Not tested: the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
+Not tested: a real Muntjac, the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,
 a real up-converter with its LO above the on-air frequency, libiio 1.x with a real Pluto or over USB, long runs with the F5OEO
 firmware, runs longer than 2 hours, macOS.
@@ -407,6 +438,7 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
     ./test/run.sh             # end-to-end test with an emulated Pluto
     ./test/run-radio-sim.sh hackrf  # the same with a simulated HackRF
     ./test/run-radio-sim.sh lime    # and with a simulated LimeSDR Mini
+    ./test/run-radio-sim.sh muntjac # and with a simulated Muntjac
     ./test/run-stream.sh      # the UDP stream to another device
     ./test/run-radio.sh pluto # a real Pluto on Windows, with a dummy load: THIS TRANSMITS
     ./package-windows.sh      # Windows zip in dist/
@@ -417,4 +449,4 @@ On Ubuntu 24.04, or Windows with WSL 2 and Ubuntu 24.04:
 
 GPL-3.0-or-later. The Windows package contains libhackrf (BSD), LimeSuite (Apache 2.0),
 libiio and libusb (LGPL), libxml2 (MIT) and FTDI's FTD3XX.dll, which is not free software and only for use with FTDI parts. See
-`LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos.
+`LICENCES.txt` beside them. LDPC tables from gr-dvbs2rx, (c) 2018 Ahmet Inan, Ron Economos. The Muntjac protocol is from the driver by Brian Jordan, G4EWJ, in Portsdown (GPL v3).

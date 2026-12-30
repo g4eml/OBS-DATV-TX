@@ -30,7 +30,7 @@ MODULE_EXPORT const char *obs_module_name(void)
 }
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "DVB-S and DVB-S2 amateur television transmitter for the ADALM-Pluto, HackRF One and LimeSDR Mini";
+	return "DVB-S and DVB-S2 amateur television transmitter for the ADALM-Pluto, HackRF One, LimeSDR Mini and Muntjac";
 }
 
 #define CONTROL_ID "datv_tx_control"
@@ -498,7 +498,7 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 {
 	const std::string mode = obs_data_get_string(s, S_MODE);
 	const bool pluto = mode == "pluto", udp = mode == "udp", hackrf = mode == "hackrf", lime = mode == "lime",
-		   stream = mode == "stream";
+		   muntjac = mode == "muntjac", stream = mode == "stream";
 	const RadioInfo *radio = radio_info(mode);
 	auto show = [&](const char *n, bool v) { obs_property_set_visible(obs_properties_get(p, n), v); };
 
@@ -512,6 +512,8 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 		show(n, hackrf);
 	for (const char *n : {S_LIME_SERIAL, "lime_note"})
 		show(n, lime);
+	for (const char *n : {S_MUNTJAC_PORT, "muntjac_note"})
+		show(n, muntjac);
 	if (radio) {
 		/* Below its range a radio would send more than was asked for */
 		obs_property_float_set_limits(obs_properties_get(p, S_GAIN), radio->min_db, 0, radio->step_db);
@@ -535,13 +537,15 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	const bool s2 = strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S") != 0;
 	for (const char *n : {S_MODULATION, S_PILOTS, S_FRAME})
 		show(n, s2 && !by_hand);
-	show(S_ROLLOFF, s2 && !udp && !stream); /* the F5OEO firmware always uses 0.20 */
+	show(S_ROLLOFF, s2 && !udp && !stream && !muntjac); /* the F5OEO firmware always uses 0.20, the Muntjac 0.35 */
 	show("dvbs_note", !s2 && !by_hand);
 	std::string note = "Experimental: needs a Pluto on wired gigabit Ethernet, with its address set as ip:... above. "
 			   "Lost samples are not reported, so check the signal on a receiver or spectrum analyser.";
 	if (udp || hackrf || lime)
 		note = firmware_warning(s);
-	show("fast_note", radio && obs_data_get_int(s, S_SR) > 2000 && !note.empty());
+	if (muntjac)
+		note = radio_limit(s);
+	show("fast_note", radio && (muntjac || obs_data_get_int(s, S_SR) > 2000) && !note.empty());
 	obs_property_set_description(obs_properties_get(p, "fast_note"), note.c_str());
 	show(S_VRATE, !obs_data_get_bool(s, S_VAUTO));
 	obs_property_set_description(obs_properties_get(p, "rates"), rate_text(s).c_str());
@@ -673,6 +677,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_list_add_string(o, "Pluto, F5OEO PlutoDVB2 firmware (controlled by this plugin)", "udp");
 	obs_property_list_add_string(o, "HackRF One (modulated by this plugin)", "hackrf");
 	obs_property_list_add_string(o, "LimeSDR Mini (modulated by this plugin)", "lime");
+	obs_property_list_add_string(o, "Muntjac (not tested on a real one)", "muntjac");
 	obs_property_list_add_string(o, "UDP stream to another device (which modulates it)", "stream");
 	obs_property_list_add_string(o, "Test: transport stream file", "tsfile");
 	obs_property_list_add_string(o, "Test: IQ file (int16)", "iqfile");
@@ -697,6 +702,8 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_modified_callback(o, on_change);
 	obs_properties_add_text(p, S_HACKRF_SERIAL, "HackRF serial number (empty: the first one)", OBS_TEXT_DEFAULT);
 	obs_properties_add_text(p, S_LIME_SERIAL, "LimeSDR Mini serial number (empty: the first one)", OBS_TEXT_DEFAULT);
+	o = obs_properties_add_text(p, S_MUNTJAC_PORT, "Muntjac serial number or port (empty: the first one)", OBS_TEXT_DEFAULT);
+	obs_property_set_long_description(o, "For example E46214B063533828, COM5 or /dev/ttyACM0");
 	o = obs_properties_add_list(p, S_CHANNEL, "QO-100 Channel", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
 	for (auto &c : channels)
 		obs_property_list_add_float(o, c.label, c.uplink);
@@ -721,6 +728,9 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_text(p, "hackrf_note", "The HackRF has no PTT output. Its level changes in steps of 1 dB.", OBS_TEXT_INFO);
 	obs_properties_add_text(p, "lime_note", "Starting takes about 5 seconds, because the LimeSDR Mini calibrates itself. Below -10 dB its level changes in steps of 2 dB. "
 				"Above 3 GHz its signal is not clean: use QPSK with FEC 1/2 to 2/3.",
+				OBS_TEXT_INFO);
+	obs_properties_add_text(p, "muntjac_note", "The Muntjac has no PTT output. It transmits on 389.5 to 510, 779 to 1020 and 2400 to 2483.5 MHz, always with roll-off 0.35. "
+				"Its level changes in steps of 1 dB. Below 1100 MHz it needs a band-pass filter.",
 				OBS_TEXT_INFO);
 	obs_properties_add_bool(p, S_PTT, "Drive GPO0 high while transmitting (PTT)");
 
@@ -793,7 +803,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "A longer delay lets the encoder spend more bits on difficult pictures");
 
 	if (active)
-		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_LIME_SERIAL, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
+		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_LIME_SERIAL, S_MUNTJAC_PORT, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
 				      S_STREAM_HOST, S_STREAM_PORT, S_STREAM_AUTO, S_STREAM_RATE,
 				      S_FILE, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})

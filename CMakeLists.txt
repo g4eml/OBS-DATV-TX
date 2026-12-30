@@ -13,7 +13,7 @@ pkg_check_modules(OBS REQUIRED IMPORTED_TARGET libobs)
 pkg_check_modules(AV REQUIRED IMPORTED_TARGET libavcodec libavutil)
 find_library(OBS_FRONTEND NAMES obs-frontend-api REQUIRED)
 
-add_library(datv-tx MODULE src/plugin.cpp src/controls_button.cpp src/status_label.cpp src/output.cpp src/dvbs2.cpp src/dvbs.cpp src/tsmux.cpp src/encoder.cpp src/radio.cpp src/dynlib.cpp src/pluto.cpp src/hackrf.cpp src/lime.cpp src/f5oeo.cpp)
+add_library(datv-tx MODULE src/plugin.cpp src/controls_button.cpp src/status_label.cpp src/output.cpp src/dvbs2.cpp src/dvbs.cpp src/tsmux.cpp src/encoder.cpp src/radio.cpp src/dynlib.cpp src/pluto.cpp src/hackrf.cpp src/lime.cpp src/muntjac.cpp src/f5oeo.cpp)
 target_compile_options(datv-tx PRIVATE -O3 -Wall -Wextra)
 target_link_libraries(datv-tx PRIVATE PkgConfig::OBS PkgConfig::AV ${OBS_FRONTEND} Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(datv-tx PROPERTIES PREFIX "")

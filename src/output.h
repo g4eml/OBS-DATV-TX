@@ -11,11 +11,12 @@
 /* Setting names, shared by the output and the control window */
 #define S_CALL "callsign"
 #define S_PROVIDER "provider"
-#define S_MODE "mode" /* pluto, udp (F5OEO firmware), hackrf, lime (see radio.cpp), stream, tsfile, iqfile */
+#define S_MODE "mode" /* pluto, udp (F5OEO firmware), hackrf, lime, muntjac (see radio.cpp), stream, tsfile, iqfile */
 #define S_URI "uri"
 #define S_HACKRF_SERIAL "hackrf_serial"
 #define S_HACKRF_AMP "hackrf_amp"
 #define S_LIME_SERIAL "lime_serial"
+#define S_MUNTJAC_PORT "muntjac_port" /* or its serial number */
 #define S_CHANNEL "channel"
 #define S_FREQ "freq_mhz"
 #define S_UPCONV "upconverter" /* none, below, above (where the LO is) */
@@ -81,5 +82,7 @@ struct FreqPlan {
 FreqPlan plan_frequency(obs_data_t *s);
 /* True if the stream rate is entered by hand, so the modulation settings are not used */
 bool stream_rate_by_hand(obs_data_t *s);
+/* Why the chosen radio cannot transmit the chosen modulation, or empty */
+std::string radio_limit(obs_data_t *s);
 /* A mode the F5OEO firmware is known to send badly, or empty */
 std::string firmware_warning(obs_data_t *s);

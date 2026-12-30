@@ -5,6 +5,7 @@
 #include "dvbs.h" /* std headers before the OBS ones */
 #include "encoder.h"
 #include "f5oeo.h"
+#include "muntjac.h"
 #include "radio.h"
 #include "tsmux.h"
 
@@ -58,6 +59,7 @@ void output_defaults(obs_data_t *s)
 	obs_data_set_default_string(s, S_HACKRF_SERIAL, "");
 	obs_data_set_default_bool(s, S_HACKRF_AMP, false);
 	obs_data_set_default_string(s, S_LIME_SERIAL, "");
+	obs_data_set_default_string(s, S_MUNTJAC_PORT, "");
 	obs_data_set_default_double(s, S_CHANNEL, 2409.25);
 	obs_data_set_default_double(s, S_FREQ, 437.0);
 	obs_data_set_default_string(s, S_UPCONV, "none");
@@ -95,6 +97,24 @@ static bool is_dvbs(obs_data_t *s)
 	return !strcmp(obs_data_get_string(s, S_STANDARD), "DVB-S");
 }
 
+static bool is_muntjac(obs_data_t *s)
+{
+	return !strcmp(obs_data_get_string(s, S_MODE), "muntjac");
+}
+
+static double symbols_per_second(obs_data_t *s)
+{
+	const int ks = (int)obs_data_get_int(s, S_SR);
+	return is_muntjac(s) ? muntjac::symbol_rate(ks) : ks * 1000.0;
+}
+
+std::string radio_limit(obs_data_t *s)
+{
+	if (!is_muntjac(s))
+		return "";
+	return muntjac::unsupported((int)obs_data_get_int(s, S_SR), is_dvbs(s), !strcmp(obs_data_get_string(s, S_MODULATION), "8PSK"));
+}
+
 static dvbs2::Config modulation(obs_data_t *s)
 {
 	dvbs2::Config c;
@@ -102,7 +122,7 @@ static dvbs2::Config modulation(obs_data_t *s)
 	c.modcod = m ? m->modcod : 0; /* 0 is not valid(), so it is never sent */
 	c.short_frames = obs_data_get_bool(s, S_FRAME);
 	c.pilots = obs_data_get_bool(s, S_PILOTS);
-	c.rolloff_pct = (int)obs_data_get_int(s, S_ROLLOFF);
+	c.rolloff_pct = is_muntjac(s) ? muntjac::ROLLOFF_PCT : (int)obs_data_get_int(s, S_ROLLOFF);
 	return c;
 }
 
@@ -115,7 +135,7 @@ RatePlan plan_rates(obs_data_t *s)
 {
 	RatePlan p;
 	const std::string mode = obs_data_get_string(s, S_MODE);
-	const double symbol_rate = obs_data_get_int(s, S_SR) * 1000.0;
+	const double symbol_rate = symbols_per_second(s);
 	if (stream_rate_by_hand(s)) {
 		p.valid = true;
 		p.mux = obs_data_get_int(s, S_STREAM_RATE) * 1000.0;
@@ -193,7 +213,7 @@ FreqPlan plan_frequency(obs_data_t *s)
 		}
 	}
 	const RadioInfo *radio = radio_info(obs_data_get_string(s, S_MODE));
-	if (radio && (f.radio < radio->min_mhz || f.radio > radio->max_mhz)) {
+	if (radio && !radio->covers(f.radio)) {
 		char b[160];
 		snprintf(b, sizeof(b), "The %s would need %.6f MHz, which is outside its range.", radio->name, f.radio);
 		f.error = b;
@@ -333,7 +353,7 @@ bool DatvOutput::start()
 	}
 	file = obs_data_get_string(s, S_FILE);
 	port = (int)obs_data_get_int(s, stream ? S_STREAM_PORT : S_PORT);
-	symbol_rate = (int)obs_data_get_int(s, S_SR) * 1000;
+	symbol_rate = (int)symbols_per_second(s);
 	use_dvbs = is_dvbs(s);
 	mod_cfg = modulation(s);
 	dvbs_fec = dvbs::find_fec(obs_data_get_string(s, S_FEC));
@@ -346,14 +366,21 @@ bool DatvOutput::start()
 
 	radio = radio_info(mode);
 	radio_cfg = {};
-	const bool hackrf = mode == "hackrf", lime = mode == "lime";
-	radio_cfg.address = obs_data_get_string(s, hackrf ? S_HACKRF_SERIAL : lime ? S_LIME_SERIAL : S_URI);
+	const bool hackrf = mode == "hackrf", lime = mode == "lime", muntjac = mode == "muntjac";
+	radio_cfg.address = obs_data_get_string(s, hackrf ? S_HACKRF_SERIAL : lime ? S_LIME_SERIAL : muntjac ? S_MUNTJAC_PORT : S_URI);
 	freq = plan_frequency(s);
 	radio_cfg.freq_hz = freq.radio * 1e6;
 	radio_cfg.symbol_rate = symbol_rate;
 	radio_cfg.ptt = obs_data_get_bool(s, S_PTT);
 	radio_cfg.amp = obs_data_get_bool(s, S_HACKRF_AMP);
-	if (char *dir = obs_module_file(hackrf ? "hackrf" : lime ? "lime" : "libiio")) {
+	if (const dvbs2::ModCod *m = dvbs2::find_modcod(mod_cfg.modcod)) {
+		radio_cfg.psk8 = m->constellation == dvbs2::Constellation::PSK8;
+		radio_cfg.fec = m->rate;
+	}
+	radio_cfg.short_frames = mod_cfg.short_frames;
+	radio_cfg.pilots = mod_cfg.pilots;
+	const std::string limit = radio_limit(s);
+	if (char *dir = obs_module_file(hackrf ? "hackrf" : lime ? "lime" : muntjac ? "muntjac" : "libiio")) {
 		radio_cfg.library_dir = dir;
 		bfree(dir);
 	}
@@ -379,6 +406,8 @@ bool DatvOutput::start()
 		err = "The F5OEO firmware cannot invert the spectrum, which an up-converter with its LO above needs.";
 	else if (mode == "udp" && F5oeoTx::firmware_callsign(callsign).empty())
 		err = "The callsign must begin with letters or digits for the F5OEO firmware.";
+	else if (!limit.empty())
+		err = limit;
 	else if (!rates.valid)
 		err = use_dvbs ? "This FEC is not part of DVB-S."
 			       : "This combination of modulation, FEC and frame length is not part of DVB-S2.";
@@ -559,7 +588,8 @@ bool DatvOutput::run_modulator(std::string &err)
 	const int osr = tx->samples_per_symbol(symbol_rate);
 	const long long fs = (long long)symbol_rate * osr;
 	/* 25 ms blocks */
-	const size_t block = std::max<size_t>(4096, (size_t)(fs / 40 / 1024) * 1024);
+	const bool symbols_only = osr == 1; /* DVB-S2 frames, see samples_per_symbol() */
+	const size_t block = symbols_only ? (size_t)mod_cfg.plframe_symbols() : std::max<size_t>(4096, (size_t)(fs / 40 / 1024) * 1024);
 
 	FILE *f = nullptr;
 	if (radio) {
@@ -628,7 +658,12 @@ bool DatvOutput::run_modulator(std::string &err)
 					mirrored[i] = std::conj(sym[i]);
 				symbols = mirrored.data();
 			}
-			shaper.process(symbols, sym.size(), IQ_RMS, iq);
+			if (symbols_only)
+				for (size_t i = 0; i < sym.size(); i++)
+					for (float v : {symbols[i].real(), symbols[i].imag()})
+						iq.push_back((int16_t)std::lrintf(v * 16384));
+			else
+				shaper.process(symbols, sym.size(), IQ_RMS, iq);
 		}
 		next.assign(iq.begin() + (ptrdiff_t)used, iq.begin() + (ptrdiff_t)(used + block * 2));
 		used += block * 2;

@@ -2,7 +2,7 @@
 
 OBS Studio plugin. Takes OBS programme video and sound, encodes H.265 or H.264 + AAC,
 builds a transport stream, modulates DVB-S2 or DVB-S and transmits through an
-ADALM-Pluto, a HackRF One or a LimeSDR Mini, or sends the stream by UDP to another device. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
+ADALM-Pluto, a HackRF One, a LimeSDR Mini or (branch `Muntjack`, no hardware yet) a Muntjac, or sends the stream by UDP to another device. The user is a radio amateur on Windows with OBS 33.0.x, a Pluto on
 standard firmware (F5OEO PlutoDVB2 firmware also possible; old F5OEO
 versions only take RTMP and are not supported) and libiio 0.26. More
 transmitters will be added one at a time, hence the general name: see `src/radio.h`.
@@ -21,7 +21,7 @@ rules", and say plainly what was tested on hardware and what was only emulated.
     ./test/run-f5oeo.sh '{}' '' kill   # OBS crashes on the air; see the script
     ./test/run-f5oeo.sh '{}' --fw=tezuka  # simulated Tezuka firmware instead
     ./test/run-stream.sh      # "stream" mode: plain UDP to a test receiver
-    ./test/run-radio-sim.sh hackrf|lime  # simulated radio; 5th argument: a fault, see fake_*.c
+    ./test/run-radio-sim.sh hackrf|lime|muntjac  # simulated radio; 5th argument: a fault, see fake_*.*; KILL=1, TAG=
     ./test/run-radio.sh hackrf|lime      # REAL radio, TRANSMITS: 40 dB into a Pluto's RX. See the script
     ./test/run-radio.sh pluto # REAL Pluto, TRANSMITS: dummy load on TX. It records its own leakage
     ./package-windows.sh      # dist/datv-tx-windows-obs33.zip
@@ -49,6 +49,7 @@ and update "What has been tested" in the README honestly.
 | `src/dynlib.cpp` | Loading libraries at run time |
 | `src/hackrf.cpp` | HackRF One control; libhackrf loaded at run time |
 | `src/lime.cpp` | LimeSDR Mini control; LimeSuite loaded at run time |
+| `src/muntjac.cpp` | Muntjac control: serial port, packing of symbols, its messages |
 | `src/pluto.cpp` | Pluto control; libiio 0.x or 1.x loaded at run time |
 | `src/f5oeo.cpp` | F5OEO PlutoDVB2 firmware: small MQTT client, settings, transmitter on and off |
 | `src/controls_button.cpp` | Button in the OBS Controls panel, and the gear beside it that opens the settings |
@@ -65,6 +66,8 @@ and update "What has been tested" in the README honestly.
   Its calibration needs the transmitter on and radiates, so it starts at the most loss and gives
   way only as far as needed. PTT (GPIO0) goes on only after the calibration and real signal: the user
   says that people rely on that for their amplifiers. On stop: loss, PTT, transmitter off, stream.
+- Muntjac: no PTT, and power 0 is only 20 dB below our maximum. Power 0 until it says TX_STARTING, also
+  when it restarts itself after an underflow. On stop: power 0, settings with the transmitter off, wait for NORMAL_STOP.
 - F5OEO mode: the same order by MQTT, each step confirmed by the firmware. Its
   `tx/mute` is LO power-down, and PTT follows it, so both change together. The last
   will on the connection mutes the Pluto if we vanish: never connect without it.
@@ -203,6 +206,16 @@ and update "What has been tested" in the README honestly.
 - With FTDI's library ", index=0" follows the serial number in LimeSuite's device list.
 - "transfer HANDLE is NULL" on stderr seems harmless: libusb looks at the transfer after it has finished.
 - Lime: the FPGA does not report gaps. `gaps_` is an estimate from the time between writes.
+- Muntjac, all from reading G4EWJ's `muntjacsdr_dvb.c` 1v0u and disassembling firmware 1v0p, nothing measured:
+  - It takes symbol numbers (the ETSI labels, PL scrambling and header included) and shapes them itself, roll-off
+    0.35 whatever the settings record says (fitted from its QPSK filter; 8PSK assumed). `samples_per_symbol()` 1 means that.
+  - "333" is 1e6/3. USB id 2e8a:000a is that of any Pico, so it is known by its answer. Never open the
+    port at 1200 baud: that starts its boot loader. DTR on is assumed to be needed.
+  - Settings at least once a second with a new sequence number, or it switches off. A change in the first 40 bytes of the
+    record restarts it. After a fault it ignores everything until USB has been silent for 0.5 s.
+  - It starts with 512 ms in its buffer (must come within 2 s) and makes USB wait when 15/16 of 160 KiB are full.
+    `write()` keeps the pace by the PC clock and sends one frame early at each BUFFER_LOW.
+  - Power 0 to 31; we stop at 20 like Portsdown, plus 2 for 8PSK. Carrier values: `data/muntjac/<serial>.mjo`, not shipped.
 - The Pluto as test receiver: its DC and I/Q tracking spoils a signal within a few kHz of its centre,
   so `run-radio.sh` tunes beside it. It cannot record at 2 MS/s or less.
 - Do not run `run-radio-sim.sh` beside several other tests: the simulated signal is interrupted
@@ -305,7 +318,12 @@ retried while muted. To record the F5OEO mode with the Pluto's own receiver: lea
 
 Version 1.5.2: "Store callsign" also works with Tezuka. Simulators only.
 
-Not yet confirmed on hardware: Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
+Branch `Muntjack` (started 2026-12-30, version number not changed): Muntjac, simulator only. The user does not have one yet.
+To check first when it comes, into a dummy load: found on Windows (DTR, COM port search); the messages in the log; power 0 at the
+start and a live level change; no output after stop and after OBS is killed; width (roll-off 0.35) and shoulders; a decode of
+QPSK and 8PSK; an hour without BUFFER_LOW trouble; the carrier with and without the .mjo file.
+
+Not yet confirmed on hardware: Muntjac, Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
 
 Up to 0.1.3 the plugin was called `pluto-datv`; settings are taken over.

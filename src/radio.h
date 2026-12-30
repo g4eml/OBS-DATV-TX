@@ -18,6 +18,10 @@ struct RadioInfo {
 	double min_db; /* lowest output level; 0 is the maximum */
 	double step_db;
 	bool iq; /* we modulate, through RadioTx. Otherwise the device does */
+	struct Gap {
+		double from, to;
+	} gaps[2] = {}; /* MHz in its range that it cannot do */
+	bool covers(double mhz) const;
 };
 /* Null for the modes that write files */
 const RadioInfo *radio_info(const std::string &mode);
@@ -25,16 +29,21 @@ const RadioInfo *radio_info(const std::string &mode);
 class RadioTx {
 public:
 	struct Config {
-		std::string address; /* Pluto: auto, usb:, ip:... others: serial number or empty */
+		std::string address; /* Pluto: auto, usb:, ip:... others: serial number or empty; Muntjac: also a port */
 		double freq_hz = 0;
 		int symbol_rate = 0;
 		long long sample_rate = 0;
 		size_t buffer_samples = 0;
 		bool ptt = false; /* Pluto: GPO0, LimeSDR Mini: GPIO0 */
 		bool amp = false; /* HackRF: the RF amplifier */
+		/* Muntjac, which is told what its symbols are. fec as in dvbs2::ModCod::rate */
+		bool psk8 = false, short_frames = false, pilots = false;
+		int fec = 0;
 		std::string library_dir; /* extra place to look for the library */
 	};
 	virtual ~RadioTx() = default;
+	/* 1: it shapes the pulses itself. write() then gets the symbols as points, one whole
+	 * DVB-S2 frame at a time */
 	virtual int samples_per_symbol(int symbol_rate) const = 0;
 	/* Configures the radio with the lowest possible output. */
 	virtual bool open(const Config &cfg, std::string &err) = 0;
