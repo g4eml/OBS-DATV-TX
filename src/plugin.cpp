@@ -7,6 +7,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include "channels.h"
 #include "controls_button.h"
 #include "dvbs.h"
 #include "encoder.h"
@@ -199,6 +200,7 @@ static void save_profile(Control *c)
 		return;
 	obs_data_t *s = obs_source_get_settings(c->source), *file = obs_data_create();
 	obs_data_apply(file, s);
+	obs_data_erase(file, S_CHANNEL_TEXT);
 	obs_data_save_json_safe(file, c->file.c_str(), "tmp", "bak");
 	obs_data_release(file);
 	obs_data_release(s);
@@ -224,6 +226,7 @@ static void save_settings()
 		obs_data_t *s = obs_source_get_settings(control);
 		obs_data_t *file = obs_data_create();
 		obs_data_apply(file, s);
+		obs_data_erase(file, S_CHANNEL_TEXT);
 		if (a)
 			obs_data_set_array(file, "hotkey_start", a);
 		if (b)
@@ -422,21 +425,36 @@ static std::string status_text()
 
 /* ---- the control window ----------------------------------------------- */
 
-struct Channel {
-	double uplink;
-	const char *label;
-};
-/* QO-100 wideband transponder band plan, narrow DATV channels */
-static const Channel channels[] = {
-	{2403.25, "QO-100  1: up 2403.25, down 10492.75"},  {2403.75, "QO-100  2: up 2403.75, down 10493.25"},
-	{2404.25, "QO-100  3: up 2404.25, down 10493.75"},  {2404.75, "QO-100  4: up 2404.75, down 10494.25"},
-	{2405.25, "QO-100  5: up 2405.25, down 10494.75"},  {2405.75, "QO-100  6: up 2405.75, down 10495.25"},
-	{2406.25, "QO-100  7: up 2406.25, down 10495.75"},  {2406.75, "QO-100  8: up 2406.75, down 10496.25"},
-	{2407.25, "QO-100  9: up 2407.25, down 10496.75"},  {2407.75, "QO-100 10: up 2407.75, down 10497.25"},
-	{2408.25, "QO-100 11: up 2408.25, down 10497.75"},  {2408.75, "QO-100 12: up 2408.75, down 10498.25"},
-	{2409.25, "QO-100 13: up 2409.25, down 10498.75"},  {2409.75, "QO-100 14: up 2409.75, down 10499.25"},
-	{0, "Other frequency"},
-};
+static ChannelList channel_list; /* UI thread only */
+
+/* Read each time a window is made, so that a file edited by hand needs no restart */
+static void load_channels()
+{
+	static std::string logged;
+	std::string text, err;
+	const bool ok = read_channels(text, err);
+	channel_list = parse_channels(text);
+	if (!ok)
+		channel_list.problems = err;
+	if (channel_list.problems != logged && !channel_list.problems.empty())
+		plog(LOG_WARNING, "Channel list %s: %s", channels_path().c_str(), channel_list.problems.c_str());
+	logged = channel_list.problems;
+}
+
+/* The chosen frequency stays when it is not in the list (any more). Without an entry for it
+ * OBS would show the first channel and later use it. */
+static void fill_channels(obs_property_t *list, double chosen)
+{
+	bool found = chosen <= 0;
+	obs_property_list_clear(list);
+	for (auto &c : channel_list.channels) {
+		obs_property_list_add_float(list, c.label.c_str(), c.freq);
+		found |= c.freq == chosen;
+	}
+	if (!found)
+		obs_property_list_add_float(list, (mhz_text(chosen) + " MHz (not in the list)").c_str(), chosen);
+	obs_property_list_add_float(list, "Other frequency", 0);
+}
 
 static std::string rate_text(obs_data_t *s)
 {
@@ -567,6 +585,16 @@ static bool on_change(obs_properties_t *p, obs_property_t *, obs_data_t *s)
 	const double ch = obs_data_get_double(s, S_CHANNEL);
 	for (const char *n : {S_CHANNEL, S_UPCONV, S_GAIN, "frequencies"})
 		show(n, radio);
+	fill_channels(obs_properties_get(p, S_CHANNEL), ch);
+	obs_property_set_description(obs_properties_get(p, S_CHANNEL), channel_list.title.c_str());
+	/* The text exists only while it is edited, so an unfinished edit survives a rebuilt window */
+	const bool editing = obs_data_has_user_value(s, S_CHANNEL_TEXT);
+	show("channels_edit", radio && !editing);
+	for (const char *n : {S_CHANNEL_TEXT, "channels_note", "channels_save", "channels_cancel"})
+		show(n, radio && editing);
+	show("channels_problem", radio && !editing && !channel_list.problems.empty());
+	obs_property_set_description(obs_properties_get(p, "channels_problem"),
+				     ("Left out of the channel list:\n" + channel_list.problems).c_str());
 	show(S_URI, pluto);
 	show(S_PTT, pluto || lime);
 	obs_property_set_description(obs_properties_get(p, S_PTT), lime ? "Drive GPIO0 high while transmitting (PTT)" : "Drive GPO0 high while transmitting (PTT)");
@@ -676,6 +704,61 @@ static bool show_status(obs_properties_t *p)
 	return true;
 }
 
+static std::string channels_help()
+{
+	return "Each line: the on-air frequency in MHz, a space, and any name. \"Title:\" sets the name of the list. "
+	       "OK does not save the list, the button below does. All profiles use the same list.\nFile: " + channels_path();
+}
+
+static std::string edit_began_with; /* UI thread only */
+
+/* The buttons of the channel list. They work on the settings of their own window. */
+static bool edit_channels(obs_properties_t *p, obs_property_t *, void *d)
+{
+	std::string text, err;
+	if (!read_channels(text, err)) {
+		show_message(p, err.c_str());
+		return true;
+	}
+	obs_data_t *s = obs_source_get_settings(((Control *)d)->source);
+	obs_data_set_string(s, S_CHANNEL_TEXT, text.c_str());
+	edit_began_with = text;
+	obs_property_set_description(obs_properties_get(p, "channels_note"), channels_help().c_str());
+	on_change(p, nullptr, s);
+	obs_data_release(s);
+	return true;
+}
+
+static bool save_channels(obs_properties_t *p, obs_property_t *, void *d)
+{
+	obs_data_t *s = obs_source_get_settings(((Control *)d)->source);
+	const std::string text = obs_data_get_string(s, S_CHANNEL_TEXT);
+	std::string err = parse_channels(text).problems;
+	if (!err.empty())
+		err = "The channel list was not saved.\n" + err;
+	if (err.empty() && write_channels(text, err)) {
+		load_channels();
+		obs_data_erase(s, S_CHANNEL_TEXT);
+		on_change(p, nullptr, s);
+		show_message(p, "The channel list was saved.");
+	} else {
+		show_message(p, err.c_str());
+		/* The status may be out of sight */
+		obs_property_set_description(obs_properties_get(p, "channels_note"), err.c_str());
+	}
+	obs_data_release(s);
+	return true;
+}
+
+static bool cancel_channels(obs_properties_t *p, obs_property_t *, void *d)
+{
+	obs_data_t *s = obs_source_get_settings(((Control *)d)->source);
+	obs_data_erase(s, S_CHANNEL_TEXT);
+	on_change(p, nullptr, s);
+	obs_data_release(s);
+	return true;
+}
+
 static obs_properties_t *control_properties(void *data)
 {
 	obs_properties_t *p = obs_properties_create();
@@ -755,10 +838,20 @@ static obs_properties_t *control_properties(void *data)
 	obs_properties_add_text(p, S_LIME_SERIAL, "LimeSDR Mini serial number (empty: the first one)", OBS_TEXT_DEFAULT);
 	o = obs_properties_add_text(p, S_MUNTJAC_PORT, "Muntjac serial number or port (empty: the first one)", OBS_TEXT_DEFAULT);
 	obs_property_set_long_description(o, "For example E46214B063533828, COM5 or /dev/ttyACM0");
-	o = obs_properties_add_list(p, S_CHANNEL, "QO-100 Channel", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
-	for (auto &c : channels)
-		obs_property_list_add_float(o, c.label, c.uplink);
+	load_channels();
+	/* An editor left open without a change would hide, and could undo, later changes to the file */
+	obs_data_t *s = data ? obs_source_get_settings(((Control *)data)->source) : nullptr;
+	if (s && edit_began_with == obs_data_get_string(s, S_CHANNEL_TEXT))
+		obs_data_erase(s, S_CHANNEL_TEXT);
+	obs_data_release(s);
+	o = obs_properties_add_list(p, S_CHANNEL, "", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT); /* filled by on_change() */
 	obs_property_set_modified_callback(o, on_change);
+	obs_properties_add_text(p, "channels_problem", "", OBS_TEXT_INFO);
+	obs_properties_add_button2(p, "channels_edit", "Edit channel list", edit_channels, data);
+	obs_properties_add_text(p, S_CHANNEL_TEXT, "Channel list", OBS_TEXT_MULTILINE);
+	obs_properties_add_text(p, "channels_note", channels_help().c_str(), OBS_TEXT_INFO);
+	obs_properties_add_button2(p, "channels_save", "Save channel list", save_channels, data);
+	obs_properties_add_button2(p, "channels_cancel", "Discard changes to the channel list", cancel_channels, data);
 	o = obs_properties_add_float(p, S_FREQ, "On-air frequency", 1, 50000, 0.000001);
 	obs_property_float_set_suffix(o, " MHz");
 	obs_property_set_modified_callback(o, on_change);
@@ -854,7 +947,7 @@ static obs_properties_t *control_properties(void *data)
 	obs_property_set_long_description(o, "A longer delay lets the encoder spend more bits on difficult pictures");
 
 	if (active)
-		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_LIME_SERIAL, S_MUNTJAC_PORT, S_CHANNEL, S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
+		for (const char *n : {S_CALL, S_PROVIDER, S_MODE, S_URI, S_HACKRF_SERIAL, S_HACKRF_AMP, S_LIME_SERIAL, S_MUNTJAC_PORT, S_CHANNEL, S_CHANNEL_TEXT, "channels_edit", "channels_save", "channels_cancel", S_FREQ, S_UPCONV, S_LO, S_PTT, S_HOST, S_PORT, "store_call",
 				      S_STREAM_HOST, S_STREAM_PORT, S_STREAM_AUTO, S_STREAM_RATE,
 				      S_FILE, S_SR, S_STANDARD, S_MODULATION, S_FEC, S_ROLLOFF, S_PILOTS, S_FRAME, S_FORMAT, S_CODEC,
 				      S_EFFORT, S_SIZE, S_FPS, S_VAUTO, S_VRATE, S_ARATE, S_STEREO, S_TRACK, S_DELAY})
@@ -990,6 +1083,7 @@ MODULE_EXPORT void obs_module_post_load(void)
 	obs_data_erase(s, "hotkey_start");
 	obs_data_erase(s, "hotkey_stop");
 
+	load_channels(); /* makes the file, so that it can be found */
 	read_profile();
 	{
 		std::lock_guard<std::mutex> g(control_lock);

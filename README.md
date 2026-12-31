@@ -85,8 +85,8 @@ OBS was installed, and the lines with `datv-tx` from the OBS log.
    - **UDP stream to another device**: the plugin sends a transport stream and controls
      nothing else. See "UDP stream to another device" below.
    - **Test: transport stream file**: no radio. Play the result in VLC.
-3. Choose a QO-100 channel, or "Other frequency". This is always the frequency **on the
-   air**.
+3. Choose a channel, or "Other frequency". This is always the frequency **on the
+   air**. The list has the QO-100 channels until you change it, see "Channel list" below.
    If you use an up-converter, choose where its LO is and enter the LO frequency.
    The radio is then tuned to the difference: with the LO below, on-air minus LO;
    with the LO above, LO minus on-air, and the spectrum is inverted to cancel the
@@ -105,6 +105,25 @@ settings, without opening the window. It is red while on the air and amber while
 connecting or stopping. If a start fails, the window opens and shows the reason.
 There is no confirmation, so one click transmits. The small gear button beside it
 opens the settings window.
+
+**Channel list**: press **Edit channel list** to put your own channels in it, for example those of your
+local repeaters, and to change its name. Then press **Save channel list**; the OK button of the window does not save it.
+Each line is a channel: the on-air frequency in MHz, a space, and any name.
+
+    Title: Repeater Channels
+    1249.25 GB3XY input
+    437 70 cm
+
+- `Title:` is the name of the list in the window. Lines that start with `#` are ignored.
+- Write the frequency with a point, not a comma. Each frequency can be in the list only once.
+- "Other frequency" is always added at the end.
+- The list is the file `channels.txt`, which you can also edit with Notepad and copy to other computers. On Windows it is in
+  `%APPDATA%\obs-studio\plugin_config\datv-tx\`, on Linux in `~/.config/obs-studio/plugin_config/datv-tx/`.
+  After that, open the settings window again. Lines that the plugin does not understand are left out,
+  and the window says which.
+- To get the QO-100 list back, delete the file.
+- All OBS profiles use the same list, and each remembers its own frequency. If that is no longer in the list, it stays
+  selected and is marked "not in the list".
 
 **Standard**: DVB-S2 carries more video in the same bandwidth and works with weaker
 signals. DVB-S is for receivers that cannot do DVB-S2. It always uses QPSK and
@@ -425,6 +444,8 @@ OBS log (Help > Log Files), on lines that contain `datv-tx`.
   and 500 kS/s, with short frames and pilots, decoded by leandvb without packet errors. Also level changes, a
   crash of OBS, a pulled cable, errors, interruptions and a wrong clock. The frame headers of all modes are the
   same as in the Portsdown encoder. The Windows plugin was built, but has only searched for a Muntjac that was not there.
+- The channel list from a file (after 1.5.2, not released): editing in the window, errors, and a file edited by hand, in
+  OBS 30 on Linux. The same user reported that it seems to work in Windows OBS.
 
 Not tested: a real Muntjac, the Tezuka firmware on any real radio by us, a real LimeSDR Mini on Linux, a LimeSDR Mini 2, a LimeSDR
 Mini with FTDI's driver 1.3 or older (a library for it is included), its GPIO0 with a meter or an amplifier, a real HackRF on Linux; 4000 kS/s with the standard firmware on a real radio, any Pluto over Ethernet,

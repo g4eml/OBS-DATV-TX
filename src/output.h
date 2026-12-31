@@ -17,7 +17,8 @@
 #define S_HACKRF_AMP "hackrf_amp"
 #define S_LIME_SERIAL "lime_serial"
 #define S_MUNTJAC_PORT "muntjac_port" /* or its serial number */
-#define S_CHANNEL "channel"
+#define S_CHANNEL "channel" /* its frequency in MHz, 0: other */
+#define S_CHANNEL_TEXT "channel_text" /* the channel list while it is edited in the window, never saved with the settings */
 #define S_FREQ "freq_mhz"
 #define S_UPCONV "upconverter" /* none, below, above (where the LO is) */
 #define S_LO "upconverter_lo_mhz"

@@ -40,6 +40,7 @@ and update "What has been tested" in the README honestly.
 | File | Role |
 |---|---|
 | `src/plugin.cpp` | Module entry, settings window, settings per OBS profile, hotkeys, button logic |
+| `src/channels.cpp` | The channel list: `channels.txt` in the plugin's configuration folder, with the QO-100 channels as the default |
 | `src/output.cpp` | The OBS output: threads, frame picking, rate and frequency planning, Pluto / UDP / file paths |
 | `src/encoder.cpp` | H.265, H.264 and AAC through the FFmpeg that OBS ships |
 | `src/tsmux.cpp` | Transport stream multiplexer, pulled by the modulator |
@@ -109,6 +110,10 @@ and update "What has been tested" in the README honestly.
   profiles. Do not take OBS's hotkey lock while holding `control_lock`.
 - Property button callbacks must not trigger a rebuild of the window; that
   deletes the button being clicked. Change the properties and return true.
+- A list whose saved value is not among its items makes OBS choose the first item and save it: for the channel that
+  would change the frequency unasked. So `fill_channels()` always adds the chosen frequency.
+- `channel_text` exists in the settings only while the channel list is edited, which is also what shows the editor. It is
+  taken out before settings are saved.
 - `obs_source_update_properties()` rebuilds the window, which interrupts typing and
   closes open lists: never call it on a timer. `status_label.cpp` changes only the
   text, and knows our window by its "Audio bitrate (AAC)" label,
@@ -322,6 +327,9 @@ Branch `Muntjack` (started 2026-12-30, version number not changed): Muntjac, sim
 To check first when it comes, into a dummy load: found on Windows (DTR, COM port search); the messages in the log; power 0 at the
 start and a live level change; no output after stop and after OBS is killed; width (roll-off 0.35) and shoulders; a decode of
 QPSK and 8PSK; an hour without BUFFER_LOW trouble; the carrier with and without the .mjo file.
+
+Same branch: the channel list can be edited, in the window or as a file. Tested by us in OBS 30 on Linux. On
+2026-12-31 the user reported "Seems to work OK on Windows", without saying which functions or radio.
 
 Not yet confirmed on hardware: Muntjac, Tezuka, the Lime on Linux, with FTDI's 1.3 driver, and the Mini 2, 4000 kS/s with standard firmware, a Pluto over Ethernet, an up-converter with its LO above (inverted spectrum), long runs in F5OEO mode, libiio 1.x,
 runs longer than 2 hours.
